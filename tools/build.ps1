@@ -148,10 +148,10 @@ Write-Ok ("产出 " + $subDll)
 
 # ---------------------------------------------------------------- 3. 子模块 UI
 Write-Step ("3/7 构建子模块 Kaleidoscope.UI（net8.0-windows，" + $Configuration + "）")
-$uiProj = Join-Path $repoRoot 'extern\kaleidoscope\Kaleidoscope.UI\Kaleidoscope.UI.csproj'
+$uiProj = Join-Path $repoRoot 'extern\kaleidoscope\Kaleidoscope.UI\WPF\Kaleidoscope.UI.csproj'
 dotnet build $uiProj -c $Configuration --nologo
 if ($LASTEXITCODE -ne 0) { Fail "子模块 UI 库构建失败（exit=$LASTEXITCODE）" }
-Write-Ok ('产出 ' + (Join-Path $repoRoot ("extern\kaleidoscope\Kaleidoscope.UI\bin\$Configuration\net8.0-windows\Kaleidoscope.UI.dll")))
+Write-Ok ('产出 ' + (Join-Path $repoRoot ("extern\kaleidoscope\Kaleidoscope.UI\WPF\bin\$Configuration\net8.0-windows\Kaleidoscope.UI.dll")))
 
 # ---------------------------------------------------------------- 4. 主解决方案
 Write-Step ("4/7 构建主解决方案 CureLine.slnx（" + $Configuration + "）")

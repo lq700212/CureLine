@@ -39,7 +39,7 @@
         Kaleidoscope 主库在两主工程的 bin Reference 同理由）。
         $(Configuration) 跟随本工程配置（V0.0.111），与两主工程同口径。-->
     <Reference Include="Kaleidoscope.UI">
-      <HintPath>..\..\extern\kaleidoscope\Kaleidoscope.UI\bin\$(Configuration)\net8.0-windows\Kaleidoscope.UI.dll</HintPath>
+      <HintPath>..\..\extern\kaleidoscope\Kaleidoscope.UI\WPF\bin\$(Configuration)\net8.0-windows\Kaleidoscope.UI.dll</HintPath>
     </Reference>
   </ItemGroup>
 

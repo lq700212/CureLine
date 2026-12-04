@@ -306,7 +306,15 @@
     <SolidColorBrush x:Key="Brush.Shell.SwitchOffBg" Color="#FF2A3C5E"/>
     <SolidColorBrush x:Key="Brush.Shell.SysBtnHover" Color="#40FFFFFF"/>
     <SolidColorBrush x:Key="Brush.Shell.SysBtnDisabled" Color="#80FFFFFF"/>
+    <SolidColorBrush x:Key="Brush.Shell.ThemeTrack" Color="#252532"/>
+    <SolidColorBrush x:Key="Brush.Shell.ThemeTrackBorder" Color="#32303E"/>
+    <SolidColorBrush x:Key="Brush.Shell.ThemeTrackOn" Color="#1D3557"/>
+    <SolidColorBrush x:Key="Brush.Shell.ThemeKnob" Color="#4A495E"/>
+    <SolidColorBrush x:Key="Brush.Shell.ThemeKnobOn" Color="#3B82F6"/>
+    <SolidColorBrush x:Key="Brush.Shell.ThemeMoonFg" Color="#CFD8E8"/>
+    <SolidColorBrush x:Key="Brush.Shell.ThemeSunFg" Color="#06121F"/>
     <CornerRadius x:Key="Fn.ShellRadius">10</CornerRadius>
+    <CornerRadius x:Key="Fn.ShellCardRadius">18</CornerRadius>
     <CornerRadius x:Key="Fn.ShellRadiusTop">9,9,0,0</CornerRadius>
     <CornerRadius x:Key="Fn.ShellMenuRadius">8</CornerRadius>
     <FontWeight x:Key="Fn.ShellTitleFontWeight">SemiBold</FontWeight>

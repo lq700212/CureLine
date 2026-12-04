@@ -41,8 +41,12 @@ public class KaleidoscopeUiContractTests
     /// <summary>抓字典文本里所有 DynamicResource 引用的键（{DynamicResource 键名}）。</summary>
     private static HashSet<string> DynRefsOf(string path)
     {
+        // 先剔除 XML 注释再匹配：库注释里的用法示例（如
+        // <Border Style="{DynamicResource KxChip}">）写的是库自身样式键，
+        // 不是宿主必须供值的语义键——不去注释会误判成"宿主键板缺键"。
+        var text = Regex.Replace(File.ReadAllText(path), @"<!--.*?-->", string.Empty, RegexOptions.Singleline);
         var refs = new HashSet<string>();
-        foreach (Match m in Regex.Matches(File.ReadAllText(path), @"\{DynamicResource\s+([^}]+?)\s*\}"))
+        foreach (Match m in Regex.Matches(text, @"\{DynamicResource\s+([^}]+?)\s*\}"))
             refs.Add(m.Groups[1].Value);
         return refs;
     }
@@ -58,7 +62,7 @@ public class KaleidoscopeUiContractTests
     public void LibraryStyleRefs_AreCoveredByBothHostPalettes()
     {
         string root = RepoRoot();
-        string libDir = Path.Combine(root, "extern", "kaleidoscope", "Kaleidoscope.UI", "Themes");
+        string libDir = Path.Combine(root, "extern", "kaleidoscope", "Kaleidoscope.UI", "WPF", "Themes");
         Assert.True(Directory.Exists(libDir), "kaleidoscope.UI Themes 目录不存在——子模块未拉取？");
 
         var libRefs = new HashSet<string>();
@@ -88,7 +92,7 @@ public class KaleidoscopeUiContractTests
     [Fact]
     public void LibraryDefaultPalettes_LightDark_KeySetsIdentical()
     {
-        string libDir = Path.Combine(RepoRoot(), "extern", "kaleidoscope", "Kaleidoscope.UI", "Themes");
+        string libDir = Path.Combine(RepoRoot(), "extern", "kaleidoscope", "Kaleidoscope.UI", "WPF", "Themes");
         var light = KeysOf(Path.Combine(libDir, "DefaultLight.xaml"));
         var dark = KeysOf(Path.Combine(libDir, "DefaultDark.xaml"));
         Assert.NotEmpty(light);
@@ -104,7 +108,7 @@ public class KaleidoscopeUiContractTests
     [Fact]
     public void LibraryStyleKeys_AreLocked()
     {
-        string libDir = Path.Combine(RepoRoot(), "extern", "kaleidoscope", "Kaleidoscope.UI", "Themes");
+        string libDir = Path.Combine(RepoRoot(), "extern", "kaleidoscope", "Kaleidoscope.UI", "WPF", "Themes");
         var chrome = KeysOf(Path.Combine(libDir, "ChromeStyles.xaml"));
         var fresh = KeysOf(Path.Combine(libDir, "FreshStyles.xaml"));
         var shell = KeysOf(Path.Combine(libDir, "ShellStyles.xaml"));
@@ -124,7 +128,7 @@ public class KaleidoscopeUiContractTests
             "CapsuleRadiusConverter",
             "KxPrimaryButton", "KxOkButton", "KxSecondaryButton", "KxDangerButton",
             "KxWarnButton", "KxSuccessButton",
-            "StatusChip", "StatusChipText",
+            "StatusChip", "StatusChipText", "KxChip", "KxChipText",
             "KxTitleCloseButton", "KxTitleMinButton", "KxTitleMaxButton",
             "KxTextBox", "KxPasswordBox", "KxDatePicker", "KxComboBox", "KxSwitch",
             "BrandTabControl", "BrandTabItem",
@@ -136,6 +140,9 @@ public class KaleidoscopeUiContractTests
             "KpiCard", "KpiLabel", "KpiValue", "KpiSub", "StatusDotPulse",
             "KxDialogButtonImplicit", "KxDialogComboImplicit", "KxDialogTextBoxImplicit",
             "KxDialogPasswordImplicit", "KxDialogGridImplicit", "KxDialogListImplicit",
+            "KxThemeSwitch", "KxShiftTab", "KxLangButton", "KxCard", "KxIconBox",
+            "KxTopBar", "KxInfoBox", "KxStatusDot", "KxRingBg", "KxRingValue",
+            "KxSlimScrollBar",
         };
         foreach (var k in expectedChrome)
             Assert.True(chrome.Contains(k), $"ChromeStyles 缺键 {k}——改名/删键须同步本测试与全宿主");

@@ -2,6 +2,34 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.113（2026-12-04，kaleidoscope 子模块升级 V1.6.1 + Kaleidoscope.UI 按平台重构适配）
+
+- **背景**：子模块 kaleidoscope 指针由 9b80463 升到 359a43b（子模块 CHANGELOG
+  当前版本 V1.6.1；期间含 V2.2~V2.6.4 主库演进与 UI 库版本线切换），
+  其中 V1.6.0 把跨平台 UI 库按平台拆目录：WPF 工程由
+  `Kaleidoscope.UI\Kaleidoscope.UI.csproj` 迁到
+  `Kaleidoscope.UI\WPF\Kaleidoscope.UI.csproj`（WinForms 兄弟工程同迁
+  `Kaleidoscope.UI\WinForms\`）。程序集名/命名空间/类型名/目标框架裁剪属性
+  全部不变，宿主 API 与 XAML pack URI 零影响，只改引用方 csproj 路径。
+- **引用路径落点一次改净**：
+  - 3 个 csproj 的 `Kaleidoscope.UI` HintPath →
+    `Kaleidoscope.UI\WPF\bin\$(Configuration)\net8.0-windows\Kaleidoscope.UI.dll`
+    （`CureStation`/`CimGateway`/`DocShot`）；
+  - `tools/build.ps1` 第 3 步 UI 工程路径与产物回显同改（发布唯一入口不再断链）；
+  - `KaleidoscopeUiContractTests` 读取库字典目录 → `Kaleidoscope.UI\WPF\Themes`。
+- **键契约同步（库 V1.6.x 新增能力）**：两程序 Light/Dark 四份主题字典补齐
+  库 ShellStyles 新引用的 8 个语义键——主题切换按钮七件（`Brush.Shell.ThemeTrack`/
+  `ThemeTrackBorder`/`ThemeTrackOn`/`ThemeKnob`/`ThemeKnobOn`/`ThemeMoonFg`/
+  `ThemeSunFg`，值与库缺省键板同源）+ `Fn.ShellCardRadius`（18）；契约测试
+  `expectedShell` 清单由 49 键扩到 62 键（新增 `KxChip`/`KxChipText`/
+  `KxThemeSwitch`/`KxShiftTab`/`KxLangButton`/`KxCard`/`KxIconBox`/`KxTopBar`/
+  `KxInfoBox`/`KxStatusDot`/`KxRingBg`/`KxRingValue`/`KxSlimScrollBar`）。
+- **契约测试正则精度修正**：`DynRefsOf` 先剔除 XML 注释再抓 `DynamicResource`
+  ——库把用法示例写在注释里（`Style="{DynamicResource KxChip}"`），原实现会把
+  库自身样式键误判成"宿主键板缺键"。
+- **验证**：`tools/build.ps1` Debug / Release 双配置各跑全链，主方案 0 警告
+  0 错误、`dotnet test` **652/652 全绿**；Release 无开发授权兜底断言通过。
+
 ## V0.0.112（2026-11-19，kaleidoscope.UI V2.1.0 融合配套：两程序四主题补 Shell 族契约段 + 契约测试收编 ShellStyles + 子模块指针 V2.1.0 + 文档截图重拍）
 
 - **背景**：子模块 kaleidoscope.UI 升 **V2.1.0**（弹窗基类融合：`ChromeDialogWindow`

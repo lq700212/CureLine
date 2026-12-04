@@ -55,7 +55,8 @@
   HintPath 硬编码 `bin\Debug`，导致 Release 构建把 Debug DLL 拷进发布包
   （V0.0.110 发布包实测 `KX_DEV_LICENSE=2`），属发布红线。落点共 6 个 csproj：
   `CureLine.Core`/`CureStation`/`CimGateway`/`CureLine.Tests`/`DocShot`/`LicenseIssuer`
-  （Kaleidoscope.UI 同款 `bin\$(Configuration)\net8.0-windows\`）。
+  （Kaleidoscope.UI 同款 `Kaleidoscope.UI\WPF\bin\$(Configuration)\net8.0-windows\`，
+  V1.6.0 起 WPF 控件工程按平台收进 `Kaleidoscope.UI\WPF\` 子目录）。
   **发布唯一入口**=`tools/build.ps1 -Configuration Release -Pack`（见构建段）。
   若将来引用失效，备选才是按 kaleidoscope AGENTS 迁移方案给它加
   `net8.0-windows` 多目标——那是跨仓库大动作，需用户明确批准。
@@ -1020,7 +1021,8 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   因为 Release exe 也带着 Debug 子模块）；② 修复：6 个 csproj
   （`CureLine.Core`/`CureStation`/`CimGateway`/`CureLine.Tests`/`DocShot`/
   `LicenseIssuer`）HintPath 一律 `bin\$(Configuration)\Kaleidoscope.dll`，
-  `Kaleidoscope.UI` 同款 `bin\$(Configuration)\net8.0-windows\`；③ 验证方法
+  `Kaleidoscope.UI` 同款 `WPF\bin\$(Configuration)\net8.0-windows\`（V1.6.0
+  目录按平台重构，WPF 工程从 `Kaleidoscope.UI\` 移到 `Kaleidoscope.UI\WPF\`）；③ 验证方法
   （脚本已内置）：读 DLL 字节按 UTF-16LE 双奇偶偏移解串搜 `KX_DEV_LICENSE`
   ——Release 必须 0，Debug 大于 0 属预期；④ 代价与纪律：Release 构建依赖
   子模块 `bin\Release` 存在且新鲜，**发布一律走
