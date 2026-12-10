@@ -96,4 +96,17 @@ public static class SlotLocationCode
     /// </summary>
     public static string EncodeInRack(int globalRack, int level) =>
         Encode(StationInRack(globalRack), level);
+
+    /// <summary>
+    /// 固化架显示名（V0.0.115，现场 6 条网线口径）：
+    /// 第 1 台 = **A 线固化架**、第 2 台 = **C 线固化架**（客户 2026-12-10 明确
+    /// 两套固化架分别服务 A 线与 C 线）；第 3 台起回落"N号固化架"（多架扩展）。
+    /// 主窗分组标题 / IO 测试机台下拉 / 追溯报表分组三处同一出口，勿各拼各的。
+    /// </summary>
+    public static string RackTitle(int rackIndex) => rackIndex switch
+    {
+        1 => "A线固化架",
+        2 => "C线固化架",
+        _ => $"{rackIndex}号固化架",
+    };
 }

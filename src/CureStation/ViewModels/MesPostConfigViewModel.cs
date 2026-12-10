@@ -39,6 +39,8 @@ public sealed class MesPostConfigViewModel : ViewModelBase
     public string[] SideOptions { get; } = { "R", "L" };
     public string[] TimeUnitOptions { get; } = { "秒", "分钟" };
     public string[] InAtOptions { get; } = { "托盘到位", "开计时" };
+    /// <summary>BC_NO 来源（V0.0.112 板级 DMC）：批次条码=老口径 / 板级DMC=扫码产品码拼接。</summary>
+    public string[] BcNoSourceOptions { get; } = { "批次条码", "板级DMC" };
 
     // ---------- 编辑区（打开回显；保存前 Flush 回对象） ----------
 
@@ -73,6 +75,13 @@ public sealed class MesPostConfigViewModel : ViewModelBase
     private bool _editPostAbortOut;
     public bool EditPostAbortOut { get => _editPostAbortOut; set => Set(ref _editPostAbortOut, value); }
 
+    // ---- V0.0.112 板级 DMC 过账（K 列 12/10；§9-④⑫ 待客户确认项做成开关）----
+    private int _editBcNoSourceIndex;
+    public int EditBcNoSourceIndex { get => _editBcNoSourceIndex; set => Set(ref _editBcNoSourceIndex, value); }
+
+    private bool _editPostCureTime = true;
+    public bool EditPostCureTime { get => _editPostCureTime; set => Set(ref _editPostCureTime, value); }
+
     private string _editMacNo = "";
     public string EditMacNo { get => _editMacNo; set => Set(ref _editMacNo, value ?? ""); }
 
@@ -105,6 +114,8 @@ public sealed class MesPostConfigViewModel : ViewModelBase
         EditTimeUnitIndex = o.TimeUnit == CuringTimeUnit.Minutes ? 1 : 0;
         EditInAtIndex = o.InAt == PostInAt.Start ? 1 : 0;
         EditPostAbortOut = o.PostAbortOut;
+        EditBcNoSourceIndex = o.BcNoSource == CuringMesOptions.BcNoSourceBoard ? 1 : 0;
+        EditPostCureTime = o.PostCureTime;
         EditRackSides = o.RackSides;
         EditMacNo = o.MacNo;
         EditMacNoL = o.MacNo_L;
@@ -128,6 +139,9 @@ public sealed class MesPostConfigViewModel : ViewModelBase
             TimeUnit = EditTimeUnitIndex == 1 ? CuringTimeUnit.Minutes : CuringTimeUnit.Seconds,
             InAt = EditInAtIndex == 1 ? PostInAt.Start : PostInAt.Arrive,
             PostAbortOut = EditPostAbortOut,
+            BcNoSource = EditBcNoSourceIndex == 1
+                ? CuringMesOptions.BcNoSourceBoard : CuringMesOptions.BcNoSourceBatch,
+            PostCureTime = EditPostCureTime,
             RackSides = EditRackSides.Trim(),
             MacNo = EditMacNo.Trim(),
             MacNo_L = EditMacNoL.Trim(),

@@ -262,7 +262,8 @@
 | `src/CimGateway/Themes/` | **程序②双主题**（V0.0.31，与程序①同构不同文件——主题键板是程序私有资产不下沉）：Light/Dark 语义键同名异值字典（只保留本程序有消费者的键）+ `ThemeManager`（ParseTheme 非法回 Light + 测试态防御）；ini `[setting] Theme` 同名键两程序各自 exe 独立生效；`CimGatewayThemeTests` 锁两字典键集合全等 |
 | `src/CimGateway/Controls/StationPanel.*` | 机台过账卡片（V0.0.51 业务化重做）：头行名+灯（四态 Gray/Green/Lime/Red/Yellow）+ 今日三数 + 6 接口微表（`ApiStatRow`，失败行 FailRowBg）+ 最新消息行；日志 ListBox 已删（触发流在 `LogLines` 供单机视图） |
 | `src/CimGateway/ViewModels/` | 主程序各窗 VM（`IDialogService` 基建 + 各窗 VM，主窗 VM 含视图筛选/门禁 + 主题切换） |
-| `src/CimGateway/MesDebugWindow.*` | 调试窗：5 接口表单 + API0033 扩展 + 预览上传 |
+| `src/CimGateway/MesDebugWindow.*` | 调试窗：6 接口表单 + API0033 全 21 字段 + 预览上传 |
+| `src/CimGateway/MesPostingWindow.*` + `ViewModels/MesPostingViewModel.cs` | **整线过账映射窗（V0.0.115，设置 ▾，管理员+）**：线体（6 条网线）→ 工站 → 上报项三层联动；现场改 PLC 地址/长度/系数/小数位/PRA_CODE/字段/固定值 与触发字，**保存即重载引擎**（`IDialogService.ShowMesPosting`）；固化架（Owner=CureStation）灰色只读。主窗 6 卡由 `MainWindowViewModel.PanelCount` 控制，`[StationNames]` 预置 6 条线体名，固化架标题走 `SlotLocationCode.RackTitle` |
 | `src/CimGateway/MesLogWindow.*` | 日志窗（-1 全部机台 / >=0 分机台，关窗退订；清空钮=危险色） |
 | `src/CimGateway/GatewayConfigWindow.*` | 网关配置窗（机台连接/接口地址两页 + 测试连接 + 保存热生效，逻辑在 Core；单机页已删；V0.0.32 类名去 PLC 化 `PlcConfigWindow`→`GatewayConfigWindow`，VM 同改 `GatewayConfigViewModel`）；V0.0.31 Tab 隐式主题样式 + 测试结果字色走语义名（VM "Ok"/"Err" → View 触发器映射 AlertOkFg/AlertErrFg）；V0.0.32 机台连接页每行含机台名框（[StationNames] 配置化） |
 | `src/CimGateway/MesAlarmWindow.*` / `ImageWindow.*` | 报警窗 / 图片查看 |
@@ -314,7 +315,8 @@
 | `src/CureLine.Core/Modes/MultiMachineGateway.cs` | 多机网关：触发→JSON→POST→回写 + Manager（Modbus 底座已接，业务零改动） |
 | `src/CureLine.Core/Comms/ModbusStationClient.cs` | **真机底座（P2 新增）**：`IStationClient` 的 Modbus TCP 实现——地址="剥 R/D 取数字"=协议地址、字符串 2 字节/寄存器 big-endian、分帧 125/123，三语义集中一处 |
 | `src/CureLine.Core/Comms/`（机台侧） | `IStationClient` + 真机 `ModbusStationClient` + 模拟 `SimulatedStationClient` + 连通测试 `StationConnectionTester`（V0.0.32 去 PLC 化命名，三菱客户端已删；kaleidoscope 外部类型 PlcMasterConfig 等保留原名） |
-| `src/CureLine.Core/Mes/` | 模型/配置/日志/HTTP/参数记忆（16 字段）+ `MockMesServer`（内置模拟 MES 桩，仅 Simulate=1 且 URL 空/占位时接管，自配 URL 透传） |
+| `src/CureLine.Core/Mes/` | 模型/配置/日志/HTTP/参数记忆（16 字段 + 扩展字段字典）+ `MockMesServer`（内置模拟 MES 桩，仅 Simulate=1 且 URL 空/占位时接管，自配 URL 透传） |
+| `src/CureLine.Core/Mes/Posting/` | **整线过账配置驱动引擎（V0.0.115）**：`MesPostingProfile`（三层模型 Defaults/Tasks/Items + 校验器）/ `MesPostingProfileStore`（`config\mes_posting.json` 缺件生成预置、坏件备份 .bad 自愈）/ `MesPostingPreset`（本项目 6 条网线 12 工站、按 xls K 列真源 + 示例地址 R50001 起）/ `MesPostingEngine`（后台轮询 `Switch/SwitchStop` → 逐项取值 7 源 → 按接口组包 POST → `ApiDone`/`TaskTriggered` 观测）。入口接线在 `CimGateway/ViewModels/MainWindowViewModel.InitPosting`（随 InitMulti/RestartConnections 重建）；**换项目只改 JSON**，引擎无项目常量 |
 | `src/CureLine.Core/Data/CureRecordStore.cs` | `cure_record` 表 CRUD（V0.0.32 由 PLCtable 改名，项目未上线无兼容包袱）+ `ComputeStats` 纯统计 |
 | `src/CureLine.Core/Infrastructure/` | INI/SQLite/路径/语言/启动配置/机台连接配置（`StationConfig.cs`：StationConfigStore/Validator） |
 | `tests/CureLine.Tests/` | 635 用例 xUnit（`Mocks/`：本地桩 MES / 网关标准报文 / Fake 对话框两套 / 静态快照隔离 / `ScriptedPointBus` 状态机桩，加用例直接复用；`LicenseTests` 16 例锁 kaleidoscope 接线与双产品授权——有厂商私钥环境自动加跑真码激活链 3 例，无钥自动跳过；`SlotBindingTests` 30 例锁扫码上料三段式 + 防呆 + 放回三道闸；`SlotProductTraceStoreTests` 13 例 +

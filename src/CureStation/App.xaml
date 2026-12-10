@@ -303,6 +303,7 @@
                         <ControlTemplate TargetType="Expander">
                             <DockPanel>
                                 <ToggleButton DockPanel.Dock="Top" Focusable="False" Cursor="Hand"
+                                              Content="{TemplateBinding Header}"
                                               IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
                                     <ToggleButton.Template>
                                         <ControlTemplate TargetType="ToggleButton">

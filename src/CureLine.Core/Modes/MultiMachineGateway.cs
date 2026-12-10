@@ -68,6 +68,16 @@ public class StationGateway : IDisposable
         _station = stationFactory(stationId);
     }
 
+    /// <summary>本网关的机台槽位（0..7）。</summary>
+    public int Id => _stationId;
+
+    /// <summary>
+    /// 本机台的寄存器客户端（V0.0.112 起对外暴露）：过账引擎（MesPostingEngine）
+    /// 需要与网关共用同一条已建立的连接，不能再另开一条 TCP——真机 Modbus 从站
+    /// 通常只允许/建议单连接，另开会被拒或抢帧。
+    /// </summary>
+    public IStationClient Client => _station;
+
     /// <summary>
     /// 连接本机台（老项目 Button1_Click 单台分支；StationUse!=1 由 Manager 跳过）。
     /// IP/端口来自配置（网关配置窗可改，改后点"连接设备"重连生效）。

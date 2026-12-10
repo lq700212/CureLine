@@ -1,12 +1,13 @@
 // =========================================================================
 // MesDebugViewModel：调试窗的状态 + 命令（MVVM）。
 //
-// 绑什么：29 个参数字段行（16 记忆 + 13 个 0033 专有）/ 接口下拉 /
+// 绑什么：33 个参数字段行（16 共用记忆 + 17 个 0033 专有）/ 接口下拉 /
 //   报文预览 / 返回信息 / 上传中（按钮灰态）+ 静态文本 + 保存上传语言命令。
 // 字段值一改就重算预览（ParamFieldViewModel 回调父 VM，构造时传入）。
 // 后台上传：Task 跑网络 IO（铁律：UI 线程禁网络 IO），回来经 UI 上下文
 //   Post 更新；非 1/异常经 IDialogService 弹报警窗（VM 不 new Window）。
-// 记忆语义原样：保存只落 16 记忆字段，0033 专有字段不进文件。
+// 记忆语义（V0.0.112 扩）：共用 16 字段落主表，0033 专有落扩展字典，
+//   两桶同存 config\mes_params.json——现场填一次长期有效（0033 缺 PLANT 必被拒）。
 // =========================================================================
 
 using CureLine.ViewModels;
@@ -66,7 +67,13 @@ public class MesDebugViewModel : ViewModelBase
 {
     private readonly IDialogService _dialogs;
 
-    /// <summary>0033 专有字段（字段名, 中文说明）。记忆参数里没有，仅本窗使用。</summary>
+    /// <summary>
+    /// 0033 专有字段（字段名, 中文说明）。共用 16 字段（RC_NO/PT_NO/EMP_NO/PLANT）
+    /// 已在 MesParamStore.AllFields，这里只列 0033 独有项——V0.0.112 按客户 docx
+    /// 21 字段表补齐 SCR_MIN/SHIFT/MEMO/OTHER_INFO（其余 13 项原有）。
+    /// 这 17 个不走 IsMemory 共用字段，而是落 MesParamStore 的扩展字典
+    /// （mes_params.json 同文件，键名即字段名），现场填一次长期有效。
+    /// </summary>
     private static readonly (string Field, string Desc)[] Extra0033 =
     {
         ("BOARD_SN", "板号SN"), ("TOP_BTM", "顶底层"), ("LINE_NO", "线别"),
@@ -75,6 +82,8 @@ public class MesDebugViewModel : ViewModelBase
         ("BIN_LOC", "料仓位"), ("IMG_LOC", "图片位置"),
         ("ERR_NO", "错误码"), ("SCR_ACTUAL", "实测值"),
         ("SCR_STD", "标准值"), ("SCR_MAX", "上限"),
+        ("SCR_MIN", "下限"), ("SHIFT", "班别(D/N)"),
+        ("MEMO", "备注"), ("OTHER_INFO", "其他说明"),
     };
 
     private static readonly Dictionary<string, string[]> Required0033 = new()
@@ -83,7 +92,8 @@ public class MesDebugViewModel : ViewModelBase
         {
             "RC_NO", "BOARD_SN", "TOP_BTM", "LINE_NO", "PT_NO",
             "S_TEST_TIME", "E_TEST_TIME", "CHK_STATUS", "DOT_LOC", "BIN_LOC",
-            "IMG_LOC", "ERR_NO", "SCR_ACTUAL", "SCR_STD", "SCR_MAX", "PLANT",
+            "IMG_LOC", "ERR_NO", "SCR_ACTUAL", "SCR_STD", "SCR_MAX", "SCR_MIN",
+            "EMP_NO", "SHIFT", "MEMO", "OTHER_INFO", "PLANT",
         },
     };
 
@@ -101,7 +111,7 @@ public class MesDebugViewModel : ViewModelBase
         foreach (var (field, desc) in Extra0033)
             Fields.Add(new ParamFieldViewModel(field, desc, RefreshPreview, false));
         foreach (ParamFieldViewModel f in Fields)
-            f.Value = MesParamStore.Get(f.Field);
+            f.Value = f.IsMemory ? MesParamStore.Get(f.Field) : MesParamStore.GetExtra(f.Field);
         ApplyVisibility();
         SaveCommand = new RelayCommand(Save);
         UploadCommand = new RelayCommand(Upload, () => !Uploading);
@@ -259,15 +269,23 @@ public class MesDebugViewModel : ViewModelBase
         BIN_LOC = Get("BIN_LOC"), IMG_LOC = Get("IMG_LOC"),
         ERR_NO = Get("ERR_NO"), SCR_ACTUAL = Get("SCR_ACTUAL"),
         SCR_STD = Get("SCR_STD"), SCR_MAX = Get("SCR_MAX"),
+        // V0.0.112 补齐 6 字段（对齐客户 docx 21 字段表；PLANT 必填）
+        SCR_MIN = Get("SCR_MIN"), EMP_NO = Get("EMP_NO"), SHIFT = Get("SHIFT"),
+        MEMO = Get("MEMO"), OTHER_INFO = Get("OTHER_INFO"), PLANT = Get("PLANT"),
     };
 
-    /// <summary>记忆字段同步回全局（保存/上传前调；0033 专有不进文件）。</summary>
+    /// <summary>
+    /// 记忆字段同步回全局（保存/上传前调）：共用 16 字段进 MesParamStore 主表，
+    /// 0033 专有字段进扩展字典——两桶同落 config\mes_params.json（V0.0.112）。
+    /// </summary>
     private void SyncMemoryToStore()
     {
         foreach (ParamFieldViewModel f in Fields)
         {
             if (f.IsMemory)
                 MesParamStore.Set(f.Field, f.Value);
+            else
+                MesParamStore.SetExtra(f.Field, f.Value);
         }
         MesParamStore.SaveParams();
     }

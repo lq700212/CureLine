@@ -102,7 +102,12 @@ public static class MesModels
         public string? PLANT { get; set; }
     }
 
-    /// <summary>API0033 不良明细（多机版新增，外层包数组）。</summary>
+    /// <summary>
+    /// API0033 不良明细（外层包数组，AUDI 接口文档 12 张表 = 21 字段）。
+    /// V0.0.112 按客户 docx 表定义补齐 6 个（SCR_MIN / EMP_NO / SHIFT / MEMO /
+    /// OTHER_INFO / PLANT）——其中 PLANT 是必填项，缺它 MES 会整批拒收。
+    /// 新增属性全部可空，老报文/老测试零破坏（字段少只是取值空，序列化不多写脏值）。
+    /// </summary>
     public class Api0033Request
     {
         public string? RC_NO { get; set; }
@@ -120,5 +125,18 @@ public static class MesModels
         public string? SCR_ACTUAL { get; set; }
         public string? SCR_STD { get; set; }
         public string? SCR_MAX { get; set; }
+        // ---- V0.0.112 补齐（对齐 AUDI 接口文档 21 字段表） ----
+        /// <summary>规格下限（与 SCR_MAX 成对；SCR_ACTUAL 超出 [MIN,MAX] 即 NG）。</summary>
+        public string? SCR_MIN { get; set; }
+        /// <summary>操作人工号。</summary>
+        public string? EMP_NO { get; set; }
+        /// <summary>班别 D=白班 / N=夜班。</summary>
+        public string? SHIFT { get; set; }
+        /// <summary>备注。</summary>
+        public string? MEMO { get; set; }
+        /// <summary>其他说明（多缺陷/多图时放补充信息）。</summary>
+        public string? OTHER_INFO { get; set; }
+        /// <summary>厂别（必填，例：苏州 3100 / 马二 6500 / 马三 6000）。</summary>
+        public string? PLANT { get; set; }
     }
 }

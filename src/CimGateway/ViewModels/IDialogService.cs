@@ -55,6 +55,12 @@ public interface IDialogService
     void ShowMesDebug();
 
     /// <summary>
+    /// 整线过账映射窗（V0.0.115，配置类：管理员+）。返回 true 表示保存了映射表，
+    /// 调用方据此重载过账引擎（与网关配置窗同款"保存即生效"）。
+    /// </summary>
+    bool ShowMesPosting();
+
+    /// <summary>
     /// 打开软件激活窗（模态）。返回 true 表示激活成功（主窗刷新授权状态文案）。
     /// 两个程序各自实现（窗是程序私有资产），编排在 Core 的 LicenseActivationViewModel。
     /// </summary>

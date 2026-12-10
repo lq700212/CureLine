@@ -117,6 +117,7 @@ public sealed class TestScope : IDisposable
         AppConfig.ScanIntervalMs = _scanIntervalMs;
         foreach (var kv in _params)
             MesParamStore.Set(kv.Key, kv.Value);
+        MesParamStore.ClearExtra();   // V0.0.112 扩展字段（0033 专有）测试域清空
         LanguageService.CurrentLanguage = _lang;
         AppConfig.StationUse[0] = _plcUse[0]; AppConfig.StationUse[1] = _plcUse[1];
         AppConfig.StationUse[2] = _plcUse[2]; AppConfig.StationUse[3] = _plcUse[3];

@@ -79,6 +79,7 @@ using GwLogin = CimGateway.LoginWindow;
 using GwLog = CimGateway.MesLogWindow;
 using GwDebug = CimGateway.MesDebugWindow;
 using GwChangePwd = CimGateway.ChangePasswordWindow;
+using GwPosting = CimGateway.MesPostingWindow;
 using GwGatewayConfig = CimGateway.GatewayConfigWindow;
 using GwDialogs = CimGateway.ViewModels.IDialogService;
 using GwDialogImage = CimGateway.ViewModels.DialogImage;
@@ -636,6 +637,10 @@ public static class Program
         var cfgW = new GwGatewayConfig();
         Shot(cfgW, "gw-config.png", 1000);
 
+        // ---------- 整线过账映射窗（V0.0.115：6 条网线 / 工站 / 上报项 + PLC 地址现场配置） ----------
+        var postW = new GwPosting();
+        Shot(postW, "gw-posting.png", 1000);
+
         // 主窗不 Close（OnClosing 有"是否退出？"直弹 MessageBox，见 Main 收尾注释）
         main.Hide();
         try { (main.DataContext as GwMainVm)?.Dispose(); } catch { }
@@ -952,6 +957,7 @@ public static class Program
         public void ShowImage(string imagePath) { }
         public void ShowMesLog(int station) { }
         public void ShowMesDebug() { }
+        public bool ShowMesPosting() => false;   // V0.0.115 桩跟进（镜头段显式构造真实窗拍）
         public bool ShowLicenseActivation() => false;   // V0.0.54 桩跟进（演示态不会开激活窗）
         public void RestartApp() { }
         public void CreateDesktopShortcut() { }

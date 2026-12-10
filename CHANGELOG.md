@@ -2,6 +2,57 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.115（2026-12-10，整线过账初版：配置驱动的通用组包引擎 + API0033 补全 21 字段 + 固化站板级 DMC）
+
+- **背景**：客户 12/10 工艺表 K 列把整线 43 个上报数据项逐项定到 6 个接口，且
+  真机地址/生技编号/厂别大多未定。用户拍板"直接做 MES 开发、不确定的全做成
+  可配置、现场只改配置不改代码、做成通用（线体可动态添加）"。
+- **新增通用组包引擎（程序② CimGateway）**：`Core/Mes/Posting/` 四件——
+  `MesPostingProfile`（三层模型：Defaults / Tasks / Items + 校验器）、
+  `MesPostingProfileStore`（`config\mes_posting.json` 读写；缺文件生成预置、
+  坏文件备份 `.bad` 再自愈、校验问题只提示不阻断）、`MesPostingPreset`
+  （本项目 6 条网线 12 个工站的 K 列上报项骨架 + 示例地址）、`MesPostingEngine`
+  （后台轮询任务触发字 → 逐项取值 → 按接口自动组包 → POST → 观测事件）。
+  取值来源 7 种（Fixed/Param/PlcInt/PlcReal/PlcString/Timer/Now），时机 4 种
+  （OnSwitch/OnSwitchStop/Always/OnNg）；0027/0028 一参一条、0030/0031/0032
+  按字段合包、0033 一次一条 NG 明细；同字段多值按 `CodeSeparator` 拼接
+  （BC_NO=黑盖;FPCA-LH;FPCA-RH）。**不含任何项目专用常量**，换项目只改 JSON。
+- **接线**：`StationGateway` 暴露 `Id`/`Client`（引擎与网关共用同一条机台连接，
+  不另开 TCP）；`MainWindowViewModel.InitPosting` 随 `InitMulti`/`RestartConnections`
+  重建，事件经 `UiInvoke` 封送进卡片统计；`Enabled=false` 出厂静默。
+- **API0033 补 6 字段**（`SCR_MIN`/`EMP_NO`/`SHIFT`/`MEMO`/`OTHER_INFO`/`PLANT`，
+  对齐客户 docx 21 字段表，`PLANT` 必填）——此前缺 `PLANT` 会被 MES 整批拒收。
+- **参数记忆扩容**：`MesParamStore` 增扩展字典，0033 专有 17 字段与共用 16 字段
+  同落 `config\mes_params.json`（现场填一次长期有效）；`AllFields` 16 条基线不变。
+- **固化站板级 DMC（程序①）**：`[CuringMes] BcNoSource=Batch|Board`（缺省 Batch
+  =老口径；Board=该库位扫码绑定的产品码按 `BoardCodeSeparator` 拼接，无绑定回退
+  批次并记日志）+ `PostCureTime`（是否报 API0027 固化时长，§9-⑫）+ 过账配置窗
+  两控件；`CuringMesPoster` 新增 `boardCodesProvider` 委托（宿主接
+  `SlotBindingSession.GetProducts`）。
+- **顺手修的 UI 既有 bug**：程序① `App.xaml` 的 `Expander` 自定义模板里 `ToggleButton`
+  没绑 `Header`，导致所有折叠面板（策略窗/点表窗/扫码窗/过账窗）**只有箭头、
+  标题文字丢失**；补 `Content="{TemplateBinding Header}"`，DocShot 重拍全窗截图核对。
+- **数据结构按 xls K 列真源重建（12 个工站）**：`docs/Audi cover module 组装线 12-10.xls`
+  「工艺要求」sheet K 列逐行核对（二手整理稿有 3 处出入，一律以 xls 为准）；
+  6 条网线 = 4 条装配线体（Owner=CimGateway：A-OP10、B-OP10/20/30、C-OP20、
+  ASM-OP10/30/40）+ 2 套固化架（Owner=CureStation：A 线 OP20/OP30、C 线
+  OP30/OP40，只展示不执行）；引擎按 `PostingOwner` 过滤，K 列空的工站不建任务。
+- **新增「过账映射」窗（程序②，设置 ▾，管理员+）**：线体（6 条）→ 工站 → 上报项
+  三层联动；现场可直接改**PLC 地址/字符串长度/换算系数/小数位/PRA_CODE/字段/
+  固定值**与触发字，保存即重载引擎（不重启、不重连）。固化架两条线灰色只读。
+  入口 `MesPostingWindow` + `MesPostingViewModel`；`IDialogService.ShowMesPosting`。
+- **主窗 6 卡（`PanelCount=6`，3 列×2 行）**：`[StationNames]` 预置 6 条线体名
+  （7/8 备用、不占版面）；`StationUse=1,1,1,1,0,0,0,0`；固化架槽位保留给程序①。
+  固化架标题 `SlotLocationCode.RackTitle`："A线固化架"/"C线固化架"（主窗分组/
+  IO 测试下拉/追溯报表三处同源）。
+- **配置样例**：根目录新增 `config.sample.mes_posting.json`（程序首次启动也会
+  自动生成同名运行文件）；`config.sample.ini` 补三键说明 + `[MES]` 节指向本文件。
+- **文档**：`docs/整线过账_配置手册_20261210.md`（现场改配置，通用）、
+  `docs/整线过账_初版交付说明_20261210.md`（实测步骤 + 客户 12 项确认清单）。
+- **验证**：主方案 0 警告 0 错误；`dotnet test` **670/670 全绿**。
+- **已知边界**：程序②扫码（DMC 走 PLC 字符串区，未接读码器直出）、检测设备
+  文件/DB 源、`StationIndex` 固定 0~7 物理槽（线体/工站数不设上限）——详见交付说明 §5。
+
 ## V0.0.113（2026-12-04，kaleidoscope 子模块升级 V1.6.1 + Kaleidoscope.UI 按平台重构适配）
 
 - **背景**：子模块 kaleidoscope 指针由 9b80463 升到 359a43b（子模块 CHANGELOG

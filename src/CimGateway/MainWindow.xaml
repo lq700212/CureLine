@@ -251,6 +251,15 @@
                                                     Converter={StaticResource BoolToVisibilityConverter},
                                                     FallbackValue=Collapsed}"
                                         ToolTip="机台连接 / 接口地址配置（dev，保存后立即生效）"/>
+                                <!-- 过账映射（V0.0.115，管理员+）：6 条网线 / 工站 / 上报项一览，
+                                     现场在此改 PLC 地址、系数、PRA_CODE，保存即生效 -->
+                                <Button Style="{StaticResource SettingsMenuBtn}" Tag="{StaticResource Geo.Posting}"
+                                        Content="{Binding BtnPostingText, FallbackValue='过账映射'}"
+                                        Command="{Binding ShowPostingCommand}" Click="OnMenuClick"
+                                        Visibility="{Binding PostingVisible,
+                                                    Converter={StaticResource BoolToVisibilityConverter},
+                                                    FallbackValue=Collapsed}"
+                                        ToolTip="6 条网线（4 装配 + 2 固化架）的工站与上报项一览；可现场填 PLC 地址/系数/编号，保存即生效"/>
                                 <Button Style="{StaticResource SettingsMenuBtn}" Tag="{StaticResource Geo.Debug}"
                                         Content="{Binding BtnDebugText, FallbackValue='调试'}"
                                         Command="{Binding ShowDebugCommand}" Click="OnMenuClick"
@@ -493,13 +502,13 @@
                 </Grid>
             </Border>
 
-            <!-- ── 8 卡网格（全部机台视图，S2 卡片业务化） ── -->
-            <ItemsControl Grid.Row="1" ItemsSource="{Binding Stations}" Margin="6,9"
+            <!-- ── 6 卡网格（全部机台视图，S2 卡片业务化；V0.0.115 现场 6 条网线） ── -->
+            <ItemsControl Grid.Row="1" ItemsSource="{Binding VisibleStations}" Margin="6,9"
                           Visibility="{Binding IsAllView, Converter={StaticResource BoolToVisibilityConverter},
                                        FallbackValue=Visible}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="{Binding DataContext.GridColumns, FallbackValue=4,
+                        <UniformGrid Columns="{Binding DataContext.GridColumns, FallbackValue=3,
                                     RelativeSource={RelativeSource AncestorType=Window}}"/>
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>

@@ -1,0 +1,1882 @@
+{
+  "Version": "2",
+  "Enabled": false,
+  "CycleMs": 200,
+  "Defaults": {
+    "Plant": "",
+    "RcNo": "",
+    "PtNo": "",
+    "EmpNo": "",
+    "LineNo": "",
+    "Shift": "",
+    "DateTimeFormat": "yyyy-MM-dd HH:mm:ss.fff",
+    "CodeSeparator": ";",
+    "NgSuppressBoard": false
+  },
+  "Tasks": [
+    {
+      "Id": "A-OP10",
+      "Name": "Offline-A OP10 涂胶+UV固化",
+      "StationIndex": 0,
+      "Switch": "R50001",
+      "SwitchStop": "R50002",
+      "MacNo": "",
+      "MacLocNo": "OP10",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "A",
+      "LineName": "Offline-A",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51010",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "UV胶来料批次",
+          "Api": "API0032",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51060",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "涂胶时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_GLUE_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出胶量",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_GLUE_QTY",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51062",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "UV灯能量百分比",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_ENERGY",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51064",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "照射时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_IRR_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "RA-OP20",
+      "Name": "固化架(A线) OP20 0.5H临时固化",
+      "StationIndex": 4,
+      "Switch": "R50091",
+      "SwitchStop": "",
+      "MacNo": "",
+      "MacLocNo": "OP20",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "A",
+      "LineName": "固化架(A线)",
+      "Owner": "CureStation",
+      "Items": []
+    },
+    {
+      "Id": "RA-OP30",
+      "Name": "固化架(A线) OP30 24H完全固化",
+      "StationIndex": 4,
+      "Switch": "R50101",
+      "SwitchStop": "",
+      "MacNo": "",
+      "MacLocNo": "OP30",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "A",
+      "LineName": "固化架(A线)",
+      "Owner": "CureStation",
+      "Items": [
+        {
+          "Key": "black cover DMC（固化架扫码）",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "固化时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "CURE_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Minute",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "B-OP10",
+      "Name": "Offline-B OP10 两端贴合",
+      "StationIndex": 1,
+      "Switch": "R50011",
+      "SwitchStop": "R50012",
+      "MacNo": "",
+      "MacLocNo": "OP10",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "B",
+      "LineName": "Offline-B",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51110",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "FPCA LH DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51150",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "FPCA RH DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51190",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "压力值LH",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "FP_LH_PRESS",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51230",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "保压时间LH",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "FP_LH_HOLD",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "压力值RH",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "FP_RH_PRESS",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51232",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "保压时间RH",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "FP_RH_HOLD",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "B-OP20",
+      "Name": "Offline-B OP20 CCD油脂检测",
+      "StationIndex": 1,
+      "Switch": "R50021",
+      "SwitchStop": "R50022",
+      "MacNo": "",
+      "MacLocNo": "OP20",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "B",
+      "LineName": "Offline-B",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51310",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51390",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-板号",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "BOARD_SN",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51310",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-错误码",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "ERR_NO",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "CCD_GREASE",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-实测值",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_ACTUAL",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51390",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-标准值",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_STD",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-上限",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_MAX",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-下限",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_MIN",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-判定状态",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "CHK_STATUS",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "1",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-检测开始",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "S_TEST_TIME",
+          "Value": {
+            "Source": "Now",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-检测结束",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "E_TEST_TIME",
+          "Value": {
+            "Source": "Now",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "B-OP30",
+      "Name": "Offline-B OP30 LC涂胶+UV固化",
+      "StationIndex": 1,
+      "Switch": "R50031",
+      "SwitchStop": "R50032",
+      "MacNo": "",
+      "MacLocNo": "OP30",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "B",
+      "LineName": "Offline-B",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51410",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "UV胶来料批次",
+          "Api": "API0032",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51460",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "涂胶时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_GLUE_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出胶量",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_GLUE_QTY",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51462",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "UV灯能量百分比",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_ENERGY",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51464",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "照射时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_IRR_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "C-OP20",
+      "Name": "Offline-C OP20 端面涂胶+UV固化",
+      "StationIndex": 2,
+      "Switch": "R50041",
+      "SwitchStop": "R50042",
+      "MacNo": "",
+      "MacLocNo": "OP20",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "C",
+      "LineName": "Offline-C",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51510",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "UV胶来料批次",
+          "Api": "API0032",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51560",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "涂胶时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_GLUE_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出胶量",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_GLUE_QTY",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51562",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "UV灯能量百分比",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_ENERGY",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51564",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "照射时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "UV_IRR_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "RC-OP30",
+      "Name": "固化架(C线) OP30 0.5H预固化",
+      "StationIndex": 5,
+      "Switch": "R50111",
+      "SwitchStop": "",
+      "MacNo": "",
+      "MacLocNo": "OP30",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "C",
+      "LineName": "固化架(C线)",
+      "Owner": "CureStation",
+      "Items": []
+    },
+    {
+      "Id": "RC-OP40",
+      "Name": "固化架(C线) OP40 24H完全固化",
+      "StationIndex": 5,
+      "Switch": "R50121",
+      "SwitchStop": "",
+      "MacNo": "",
+      "MacLocNo": "OP40",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "C",
+      "LineName": "固化架(C线)",
+      "Owner": "CureStation",
+      "Items": [
+        {
+          "Key": "black cover DMC（固化架扫码）",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "固化时长",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "CURE_TIME",
+          "Field": "",
+          "Value": {
+            "Source": "Timer",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Minute",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "ASM-OP10",
+      "Name": "Assembly OP10 螺丝紧固",
+      "StationIndex": 3,
+      "Switch": "R50051",
+      "SwitchStop": "R50052",
+      "MacNo": "",
+      "MacLocNo": "OP10",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "ASM",
+      "LineName": "Assembly line",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51610",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "螺丝扭矩LH",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "SCREW_TQ_LH",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51630",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "螺丝扭矩RH",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "SCREW_TQ_RH",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51632",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "ASM-OP30",
+      "Name": "Assembly OP30 按压力检测",
+      "StationIndex": 3,
+      "Switch": "R50071",
+      "SwitchStop": "R50072",
+      "MacNo": "",
+      "MacLocNo": "OP30",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "ASM",
+      "LineName": "Assembly line",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51710",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "1#按压力",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "PRESS_1",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51730",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "1#行程",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "STROKE_1",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51732",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "2#按压力",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "PRESS_2",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51734",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "2#行程",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "STROKE_2",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51736",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "3#按压力",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "PRESS_3",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51738",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "3#行程",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "STROKE_3",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51740",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "4#按压力",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "PRESS_4",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51742",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "4#行程",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "STROKE_4",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51744",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    },
+    {
+      "Id": "ASM-OP40",
+      "Name": "Assembly OP40 光学检测",
+      "StationIndex": 3,
+      "Switch": "R50081",
+      "SwitchStop": "R50082",
+      "MacNo": "",
+      "MacLocNo": "OP40",
+      "RcNo": "",
+      "PtNo": "",
+      "LineNo": "ASM",
+      "LineName": "Assembly line",
+      "Owner": "CimGateway",
+      "Items": [
+        {
+          "Key": "black cover DMC",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "BC_NO",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51810",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "进站",
+          "Api": "API0030",
+          "When": "OnSwitch",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "I",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "检测结果",
+          "Api": "API0030",
+          "When": "Always",
+          "PraCode": "",
+          "Field": "CHECK_RESULT",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "出站",
+          "Api": "API0030",
+          "When": "OnSwitchStop",
+          "PraCode": "",
+          "Field": "ACTION",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "O",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "电流",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "LC_CURRENT",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51830",
+            "Length": 40,
+            "Scale": 0.001,
+            "Digits": 3,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "电压",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "LC_VOLTAGE",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51832",
+            "Length": 40,
+            "Scale": 0.01,
+            "Digits": 2,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "亮度",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "LC_LUMIN",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51834",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "均光度",
+          "Api": "API0027",
+          "When": "OnSwitchStop",
+          "PraCode": "LC_UNIFORMITY",
+          "Field": "",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51836",
+            "Length": 40,
+            "Scale": 0.1,
+            "Digits": 1,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-板号",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "BOARD_SN",
+          "Value": {
+            "Source": "PlcString",
+            "Value": "",
+            "Field": "",
+            "Address": "R51810",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-错误码",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "ERR_NO",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "LC_COLOR",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-实测值",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_ACTUAL",
+          "Value": {
+            "Source": "PlcInt",
+            "Value": "",
+            "Field": "",
+            "Address": "R51838",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-标准值",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_STD",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-上限",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_MAX",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-下限",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "SCR_MIN",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "0",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-判定状态",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "CHK_STATUS",
+          "Value": {
+            "Source": "Fixed",
+            "Value": "1",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-检测开始",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "S_TEST_TIME",
+          "Value": {
+            "Source": "Now",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        },
+        {
+          "Key": "不良-检测结束",
+          "Api": "API0033",
+          "When": "OnNg",
+          "PraCode": "",
+          "Field": "E_TEST_TIME",
+          "Value": {
+            "Source": "Now",
+            "Value": "",
+            "Field": "",
+            "Address": "",
+            "Length": 40,
+            "Scale": 1.0,
+            "Digits": 0,
+            "Unit": "Second",
+            "Format": ""
+          }
+        }
+      ]
+    }
+  ]
+}

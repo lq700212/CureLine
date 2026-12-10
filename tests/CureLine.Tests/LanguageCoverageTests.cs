@@ -68,6 +68,8 @@ public class LanguageCoverageTests : IDisposable
                 "IP地址无效", "端口范围1-65535", "寄存器地址格式须为R/D+数字",
                 "不能为空", "长度范围1-1000",
                 "范围0-99999", "范围1-10000", "范围1-1000",
+                // V0.0.115 过账映射窗（配置类，管理员+）
+                "过账映射",
             };
             foreach (string k in keys)
             {
@@ -75,9 +77,8 @@ public class LanguageCoverageTests : IDisposable
                 Assert.False(string.IsNullOrWhiteSpace(en), $"空翻译: {k}");
                 Assert.NotEqual(k, en); // 中文模式原样返回，英文必须变
             }
-            // 出厂缺省机台名有英文对照；现场自定义名（[StationNames]）允许回退原文
-            foreach (string name in AppConfig.DefaultStationNames)
-                Assert.NotEqual(name, LanguageService.Tr(name));
+            // V0.0.115：出厂缺省名=现场 6 条网线（Offline-A/固化架(A线)…），
+            // 都是客户书面专有名词——中英环境保持原文，不再要求英文对照。
         }
         finally
         {

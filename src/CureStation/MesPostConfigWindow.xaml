@@ -93,11 +93,23 @@
                                                   SelectedIndex="{Binding EditInAtIndex, FallbackValue=0}"
                                                   Width="Auto" HorizontalAlignment="Left" Margin="0,3,0,0"
                                                   ToolTip="API0030 进站(I) 的触发点：托盘到位 或 开计时"/>
+                                        <!-- 条码来源（V0.0.112 板级 DMC）：K 列 12/10 要求报 black cover
+                                             DMC 板级码；现场扫码绑定后取产品码拼接。缺绑定自动回退批次。 -->
+                                        <TextBlock Text="条码来源：" Margin="0,10,0,0"
+                                                   ToolTip="API0030/0032 的 BC_NO 取哪个：批次条码=工单批次物料条码（老口径）；板级DMC=该库位扫码绑定的产品码拼接（K 列 12/10 要求）"/>
+                                        <ComboBox Style="{StaticResource FreshCombo}" ItemsSource="{Binding BcNoSourceOptions, FallbackValue={x:Null}}"
+                                                  SelectedIndex="{Binding EditBcNoSourceIndex, FallbackValue=0}"
+                                                  Width="Auto" HorizontalAlignment="Left" Margin="0,3,0,0"
+                                                  ToolTip="批次条码=工单批次物料条码（老口径）；板级DMC=该库位扫码绑定的产品码拼接（K 列要求）。板级无绑定时自动回退批次并记日志"/>
                                     </StackPanel>
                                 </Expander>
                                 <CheckBox IsChecked="{Binding EditPostAbortOut, FallbackValue=True}"
                                           Content="计时中取件照常传出站" Cursor="Hand" Margin="0,10,0,0"
                                           ToolTip="计时中强制取料离开（托盘 OFF）时，仍补传固化时间与出站，防漏账"/>
+                                <!-- 固化时长是否上报（§9-⑫ 待客户确认）：关=固化站只报进出站 -->
+                                <CheckBox IsChecked="{Binding EditPostCureTime, FallbackValue=True}"
+                                          Content="上报固化时长" Cursor="Hand" Margin="0,8,0,0"
+                                          ToolTip="勾选=出站时追加 API0027 固化时长；不勾=固化站只报进出站（黑盖 DMC），K 列待客户确认项"/>
 
                                 <!-- 双工位专属（开关关=单工位→整块隐藏：现场没有另一侧，这两组参数无意义） -->
                                 <StackPanel Visibility="{Binding EditDualSide, Converter={StaticResource BoolToVis}, FallbackValue=Visible}"

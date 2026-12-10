@@ -18,7 +18,7 @@ namespace CureLine.Core.Infrastructure;
 public static class AppConfig
 {
     public static string[] StationUse { get; private set; } =
-        new[] { "1", "1", "1", "1", "1", "1", "1", "1" };
+        new[] { "1", "1", "1", "1", "0", "0", "0", "0" };
 
     /// <summary>8 台机台 IP（键 [setting] StationIp1..8 连续命名，V0.0.32 中性化重命名）。</summary>
     public static string[] StationIps { get; private set; } = new string[8];
@@ -28,17 +28,15 @@ public static class AppConfig
         new[] { 6060, 6060, 6060, 6060, 6060, 6060, 6060, 6060 };
 
     /// <summary>
-    /// 8 台设备名缺省（V0.0.51 主窗业务化起中性化"机台1~8"——老产线 8 设备名是
-    /// PLC_ReadDataA 的 heritage，与新整线无关；D/R 终版定后现场在网关配置窗
-    /// "机台连接"页改名即可）。V0.0.32 配置化：ini [StationNames] 节键 1..8 可
-    /// 覆盖；缺键/空值逐台回落本缺省（ini 自愈语义）。
-    /// MesLogger.StationNames 委托本属性——机台面板名/视图筛选下拉/MES 日志文件名
-    /// 三处同源。
+    /// 8 台设备名缺省（V0.0.115 起=现场 6 条网线口径）：
+    /// 1~4 = 4 条装配线体（Offline-A/B/C + Assembly line，归本程序连接与过账）；
+    /// 5~6 = 2 套固化架（A 线 / C 线，归固化程控 CureStation，本程序只占位不连接）；
+    /// 7~8 = 备用。现场在网关配置窗改名或改 config.ini [StationNames] 即生效。
     /// </summary>
     public static readonly string[] DefaultStationNames =
     {
-        "机台1", "机台2", "机台3", "机台4",
-        "机台5", "机台6", "机台7", "机台8",
+        "Offline-A", "Offline-B", "Offline-C", "Assembly line",
+        "固化架(A线)", "固化架(C线)", "备用7", "备用8",
     };
 
     /// <summary>

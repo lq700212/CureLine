@@ -298,7 +298,7 @@ public sealed class IoTestViewModel : ViewModelBase
         if (_rackGroups.Count == 0)
             _rackGroups.Add(1);
         foreach (int g in _rackGroups)
-            Machines.Add($"{g}号固化架");
+            Machines.Add(CureLine.Core.Curing.SlotLocationCode.RackTitle(g));
         RebuildVisibleSlots(first: true);   // 按初始选中（第一台机台上屏，随后随下拉切换）
 
         RefreshCommand = new RelayCommand(PollOnce);

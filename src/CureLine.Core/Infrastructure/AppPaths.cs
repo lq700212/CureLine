@@ -17,6 +17,12 @@ public static class AppPaths
     public static string ConfigDir => Path.Combine(BaseDir, "config");
     public static string ConfigIni => Path.Combine(ConfigDir, "config.ini");
     public static string MesParamsJson => Path.Combine(ConfigDir, "mes_params.json");
+
+    /// <summary>
+    /// 整线过账映射表（V0.0.112 新增）：线体/工站/上报项全在 json 里，
+    /// 现场改口径不动代码；缺文件启动自动生成预置（见 MesPostingProfileStore）。
+    /// </summary>
+    public static string MesPostingJson => Path.Combine(ConfigDir, "mes_posting.json");
     public static string DatabaseFile => Path.Combine(BaseDir, "DataBase", "CureLine.db3");
     public static string LogDir => Path.Combine(BaseDir, "log");
     public static string MesLogDir => Path.Combine(BaseDir, "Logs", "MESLOG");

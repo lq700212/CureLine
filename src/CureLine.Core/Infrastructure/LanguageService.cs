@@ -114,15 +114,11 @@ public static class LanguageService
         ["图片查看"] = "Image View",
         // 8 台机台缺省名（V0.0.51 中性化"机台1~8"——老产线 8 设备名词条随缺省名
         // 一并删除（改干净改彻底）；现场在 [StationNames] 配置真名后，面板名直出
-        // 不走 Tr（配置值即显示值），无需为现场名补词条）
-        ["机台1"] = "Machine 1",
-        ["机台2"] = "Machine 2",
-        ["机台3"] = "Machine 3",
-        ["机台4"] = "Machine 4",
-        ["机台5"] = "Machine 5",
-        ["机台6"] = "Machine 6",
-        ["机台7"] = "Machine 7",
-        ["机台8"] = "Machine 8",
+        // 不走 Tr（配置值即显示值），无需为现场名补词条）。
+        // V0.0.115：缺省名改为现场 6 条网线（Offline-A…/固化架(A线)…），
+        // 这些是**专有名词**（客户书面叫法），中英环境都保持原文——旧"机台N"
+        // 词条已无消费者，随本次一并删除。
+        ["过账映射"] = "Posting Mapping",
         // 多机网关流程
         ["MES上传成功"] = "MES upload success",
         ["MES返回NG"] = "MES returned NG",

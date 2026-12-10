@@ -89,6 +89,32 @@ public sealed class CuringMesOptions
     /// </summary>
     public bool PostAbortOut { get; set; } = true;
 
+    // ---- V0.0.112 板级 DMC 过账（§8.3 差距 + §9-④⑫ 待客户确认项做成配置）----
+
+    /// <summary>
+    /// 进/出站 BC_NO 取哪个：Batch=工单批次物料条码（老口径，缺省）/
+    /// Board=该库位扫码绑定的产品码拼接（板级 DMC，K 列 12/10 要求）。
+    /// 板级无绑定码时自动回退批次并记日志（保证出站能对账）。
+    /// </summary>
+    public string BcNoSource { get; set; } = BcNoSourceBatch;
+
+    /// <summary>是否在出站链里上报 API0027 固化时长（§9-⑫：只报进出站 vs 也报时长）。</summary>
+    public bool PostCureTime { get; set; } = true;
+
+    /// <summary>板级多码拼接分隔符（一库位多产品时用；MES BC_NO 约定分号）。</summary>
+    public string BoardCodeSeparator { get; set; } = ";";
+
+    public const string BcNoSourceBatch = "Batch";
+    public const string BcNoSourceBoard = "Board";
+
+    /// <summary>条码来源规范化：任何非 Board 的写法都按 Batch（安全侧：老口径）。</summary>
+    public static string NormBcNoSource(string? s) =>
+        (s ?? "").Trim().ToLowerInvariant() switch
+        {
+            "board" or "板级" or "dmc" or "产品" => BcNoSourceBoard,
+            _ => BcNoSourceBatch,
+        };
+
     // ---- 静态参数（配置优先，空=回退 MesParamStore 记忆值） ----
 
     public string MacNo { get; set; } = "";
@@ -171,6 +197,10 @@ public sealed class CuringMesOptions
                 .Equals("Start", StringComparison.OrdinalIgnoreCase)
                 ? PostInAt.Start : PostInAt.Arrive,
             PostAbortOut = IniFile.ReadStr(ini, Section, "PostAbortOut", "1") == "1",
+            // V0.0.112 板级 DMC（K 列 12/10）：缺省 Batch=老口径；现场改 Board 即板级
+            BcNoSource = NormBcNoSource(IniFile.ReadStr(ini, Section, "BcNoSource", BcNoSourceBatch)),
+            PostCureTime = IniFile.ReadStr(ini, Section, "PostCureTime", "1") == "1",
+            BoardCodeSeparator = IniFile.ReadStr(ini, Section, "BoardCodeSeparator", ";").Trim() is { Length: > 0 } sep ? sep : ";",
             RackSides = IniFile.ReadStr(ini, Section, "RackSides", "").Trim(),
             MacNo = IniFile.ReadStr(ini, Section, "MacNo", "").Trim(),
             MacNo_L = IniFile.ReadStr(ini, Section, "MacNo_L", "").Trim(),
@@ -192,6 +222,9 @@ public sealed class CuringMesOptions
         IniFile.Write(ini, Section, "TimeUnit", TimeUnit == CuringTimeUnit.Minutes ? "Minutes" : "Seconds");
         IniFile.Write(ini, Section, "PostInAt", InAt == PostInAt.Start ? "Start" : "Arrive");
         IniFile.Write(ini, Section, "PostAbortOut", PostAbortOut ? "1" : "0");
+        IniFile.Write(ini, Section, "BcNoSource", NormBcNoSource(BcNoSource));
+        IniFile.Write(ini, Section, "PostCureTime", PostCureTime ? "1" : "0");
+        IniFile.Write(ini, Section, "BoardCodeSeparator", string.IsNullOrWhiteSpace(BoardCodeSeparator) ? ";" : BoardCodeSeparator.Trim());
         IniFile.Write(ini, Section, "RackSides", RackSides.Trim());
         IniFile.Write(ini, Section, "MacNo", MacNo.Trim());
         IniFile.Write(ini, Section, "MacNo_L", MacNo_L.Trim());

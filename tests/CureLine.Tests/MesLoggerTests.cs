@@ -95,7 +95,7 @@ public class MesLoggerTests
     [Fact(DisplayName = "GenLogName越界回退")]
     public void GenLogName_OutOfRange_FallsBack()
     {
-        Assert.Equal("机台1", MesLogger.GenLogName(0)); // V0.0.51 缺省名中性化
+        Assert.Equal("Offline-A", MesLogger.GenLogName(0)); // V0.0.115 缺省名=现场 6 条网线口径
         Assert.Equal(8, MesLogger.StationNames.Length);
         Assert.Equal("Station99", MesLogger.GenLogName(99));
         Assert.Equal("Station-1", MesLogger.GenLogName(-1));

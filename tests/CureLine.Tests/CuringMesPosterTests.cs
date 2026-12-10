@@ -27,14 +27,16 @@ public class CuringMesPosterTests
     };
 
     private (CuringMesPoster Poster, List<string> Logs, WorkOrderBook Book) Make(
-        CuringMesOptions? options = null, WorkOrderBook? book = null)
+        CuringMesOptions? options = null, WorkOrderBook? book = null,
+        Func<int, int, IReadOnlyList<string>>? boardCodes = null)
     {
         var opts = options ?? new CuringMesOptions { Enabled = true };
         var captured = book ?? MakeBook();
         var logs = new List<string>();
         // 过账在后台 Task 并发跑——log 回调加锁（List 非线程安全）
         var poster = new CuringMesPoster(opts, () => captured,
-            log: m => { lock (logs) logs.Add(m); });
+            log: m => { lock (logs) logs.Add(m); },
+            boardCodesProvider: boardCodes);
         return (poster, logs, captured);
     }
 
@@ -531,5 +533,72 @@ public class CuringMesPosterTests
         WaitUntil(() => texts.Count > 0);
 
         Assert.Contains(texts, t => t.Contains("进站") && t.Contains("OK"));
+    }
+
+    // ---------- V0.0.112 板级 DMC 过账（K 列 12/10） ----------
+
+    [Fact]
+    public void BoardIn_BcNoSourceBoard_Uses_Bound_ProductCodes()
+    {
+        using var scope = new TestScope();
+        using var mes = new MesStubServer();
+        MesConfig.UrlApi0030 = mes.Url;
+        var (poster, _, _) = Make(
+            new CuringMesOptions
+            {
+                Enabled = true,
+                BcNoSource = CuringMesOptions.BcNoSourceBoard,
+                BoardCodeSeparator = ";",
+            },
+            boardCodes: (rack, level) => new[] { "SN-A", "SN-B" });
+
+        poster.OnTrayArrived(2, 1);
+        mes.WaitForRequests(1);
+
+        Assert.Contains("\"BC_NO\":\"SN-A;SN-B\"", mes.Bodies[0]);
+    }
+
+    [Fact]
+    public void BoardIn_BcNoSourceBoard_NoBindings_FallsBackToBatch()
+    {
+        using var scope = new TestScope();
+        using var mes = new MesStubServer();
+        MesConfig.UrlApi0030 = mes.Url;
+        var (poster, logs, _) = Make(
+            new CuringMesOptions
+            {
+                Enabled = true,
+                BcNoSource = CuringMesOptions.BcNoSourceBoard,
+            },
+            boardCodes: (rack, level) => Array.Empty<string>());
+
+        poster.OnTrayArrived(1, 1);
+        mes.WaitForRequests(1);
+
+        // 无板级绑定 → 回退工单批次条码（宁可对账，不挂"有进无出"）
+        Assert.Contains("\"BC_NO\":\"BC-BATCH-01\"", mes.Bodies[0]);
+        WaitUntil(() => { lock (logs) return logs.Any(l => l.Contains("回退工单批次")); });
+    }
+
+    [Fact]
+    public void BoardOut_PostCureTimeFalse_Skips_Api0027()
+    {
+        using var scope = new TestScope();
+        using var mes = new MesStubServer();
+        mes.EnqueueOk(); // 仅 0030
+        MesConfig.UrlApi0030 = mes.Url;
+        var (poster, _, _) = Make(new CuringMesOptions
+        {
+            Enabled = true,
+            PostCureTime = false,   // K 列 §9-⑫ 待确认：只报进出站
+        });
+
+        poster.OnTrayLeft(1, 1, SlotPhase.Done, 600);
+        mes.WaitForRequests(1);
+        Thread.Sleep(200);       // 给误发 0027 留时间（下一断言兜底）
+
+        Assert.Single(mes.Bodies);
+        Assert.Contains("\"ACTION\":\"O\"", mes.Bodies[0]);
+        Assert.DoesNotContain("PRA_CODE", mes.Bodies[0]);
     }
 }

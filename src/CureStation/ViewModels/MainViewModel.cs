@@ -967,7 +967,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // 顶栏状态随 PostingChanged 刷新（后台线程回调，UiInvoke 封送）。
         var postOptions = CuringMesOptions.Load();
         _poster = new CuringMesPoster(postOptions,
-            () => WorkOrderStore.Load(), log: m => LocalLogService.Write(m));
+            () => WorkOrderStore.Load(), log: m => LocalLogService.Write(m),
+            // V0.0.112 板级 DMC：过账服务按库位取扫码绑定的产品码（BcNoSource=Board 时才用）
+            boardCodesProvider: (rack, level) => _bindings.GetProducts(rack, level));
         _poster.PostingChanged += t => UiInvoke(() => PostingText = t);
         CuringMesPosterHolder.Default = _poster; // 工单窗上传动作的全局访问点
         ApplyPostOptions(postOptions);
@@ -1460,7 +1462,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             for (int rack = start; rack <= end; rack++)
                 groupSlots.Add(all[(rack, level)]);
             RackGroups.Add(new RackGroupViewModel(
-                $"{g}号固化架", groupSlots, levels, groupCount > 1));
+                SlotLocationCode.RackTitle(g), groupSlots, levels, groupCount > 1));
         }
         GroupCount = groupCount;
     }
@@ -1925,7 +1927,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             for (int level = 1; level <= levels; level++)       // 行=层（先层后站）
             for (int rack = start; rack <= end; rack++)          // 列=架内站号
                 codes.Add(SlotLocationCode.EncodeInRack(rack, level));
-            groups.Add(new TraceLocationGroup($"{start / 10 + 1}号固化架", columns, codes));
+            groups.Add(new TraceLocationGroup(SlotLocationCode.RackTitle(start / 10 + 1), columns, codes));
         }
         return groups;
     }

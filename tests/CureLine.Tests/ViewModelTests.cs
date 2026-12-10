@@ -241,6 +241,10 @@ public class ViewModelTests : IDisposable
     private static void ConfigSimGateway()
     {
         IniFile.Write(AppPaths.ConfigIni, "setting", "Simulate", "1");
+        // 模拟链路用例要 8 台全连（与线体数量无关）：显式写启用串再 Load，
+        // 否则吃 V0.0.115 缺省（1,1,1,1,0,0,0,0 → 只连 4 台，等灯会超时）。
+        IniFile.Write(AppPaths.ConfigIni, "setting", "StationUse", "1,1,1,1,1,1,1,1");
+        AppConfig.Load();
         // URL 显式清空：桩接管规则吃"空/占位"两种形态——显式清空使本用例
         // 不受任何先序测试静态泄漏影响（曾有 MesLayerTests 脏 URL 泄漏事故）
         MesConfig.UrlApi0027 = ""; MesConfig.UrlApi0028 = "";

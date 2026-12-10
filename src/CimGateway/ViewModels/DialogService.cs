@@ -88,6 +88,12 @@ public sealed class DialogService : IDialogService
     public void ShowMesDebug() =>
         Prep(new MesDebugWindow()).Show();
 
+    public bool ShowMesPosting()
+    {
+        var w = Prep(new MesPostingWindow());
+        return w.ShowDialog() == true;
+    }
+
     public bool ShowLicenseActivation()
     {
         var vm = new LicenseActivationViewModel("CIM通信网关");

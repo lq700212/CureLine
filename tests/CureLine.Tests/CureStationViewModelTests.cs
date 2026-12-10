@@ -112,7 +112,7 @@ public class CureStationViewModelTests
         var groups = fake.TraceLocationGroups;
         Assert.NotNull(groups);
         Assert.Single(groups!);                        // 10 架 → 每 10 架一组 = 1 组
-        Assert.Equal("1号固化架", groups![0].Title);    // 组标题与主窗分组条同源
+        Assert.Equal("A线固化架", groups![0].Title);    // 组标题与主窗分组条同源
         Assert.Equal(10, groups[0].Columns);           // 列数=架内站数
         Assert.Equal(30, groups[0].Codes.Count);
         // 行优先（先层后站）与主窗 Slots 完全同序：首行=上层 A01~J10
@@ -202,8 +202,8 @@ public class CureStationViewModelTests
         Assert.Equal(20, vm.RackCount);
         Assert.Equal(2, vm.GroupCount);
         Assert.Equal(2, vm.RackGroups.Count);
-        Assert.Equal("1号固化架", vm.RackGroups[0].Title);
-        Assert.Equal("2号固化架", vm.RackGroups[1].Title);
+        Assert.Equal("A线固化架", vm.RackGroups[0].Title);
+        Assert.Equal("C线固化架", vm.RackGroups[1].Title);
         Assert.All(vm.RackGroups, g => Assert.True(g.IsHeaderVisible));
         Assert.Equal(10, vm.RackGroups[0].Columns);
         Assert.Equal(3, vm.RackGroups[0].Rows);

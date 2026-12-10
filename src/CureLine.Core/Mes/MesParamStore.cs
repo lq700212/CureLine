@@ -44,6 +44,31 @@ public static class MesParamStore
         ("CHECK_RESULT", "检测结果(0/1)"), ("BO_NUMBER", "板号(LINK)"),
     };
 
+    /// <summary>
+    /// 接口专有扩展字段记忆（V0.0.112）：AllFields 只放 6 接口共用字段（16 条是
+    /// 历史基线，测试锁定），API0033 的 21 字段里另外 15 个（BOARD_SN/SCR_MIN/
+    /// SHIFT/MEMO/OTHER_INFO…）走这里。同一份 config\mes_params.json 落盘
+    /// （键名即字段名，与共用字段同层），删文件/缺键自动回空。
+    /// 为什么要记忆：0033 缺 PLANT/SCR_MIN 等必填项会被 MES 整批拒收，
+    /// 现场联调每开一次窗重填 21 个字段不现实。
+    /// </summary>
+    private static readonly Dictionary<string, string> _extra = new();
+
+    /// <summary>取扩展字段（未设置为空串）。</summary>
+    public static string GetExtra(string field) =>
+        _extra.TryGetValue(field, out string? v) ? v ?? "" : "";
+
+    /// <summary>写扩展字段（空值等价清空，仍保留键，便于回显）。</summary>
+    public static void SetExtra(string field, string? value)
+    {
+        if (string.IsNullOrEmpty(field))
+            return;
+        _extra[field] = value ?? "";
+    }
+
+    /// <summary>清空扩展字段（测试隔离用）。</summary>
+    public static void ClearExtra() => _extra.Clear();
+
     /// <summary>各接口所需字段（复刻自调试窗 cmbApiType_SelectedIndexChanged）。</summary>
     public static readonly Dictionary<string, string[]> RequiredFields = new()
     {
@@ -102,6 +127,12 @@ public static class MesParamStore
             foreach (var f in AllFields)
                 if (dict.TryGetValue(f.Field, out string? v) && v != null)
                     Set(f.Field, v);
+            // 扩展字段（0033 专有等）：凡是共用 16 字段之外的键，一并收进 _extra，
+            // 现场可手工在 json 里补键，程序不认识的字段名也不会丢（原样保存回去）。
+            var known = new HashSet<string>(AllFields.Select(f => f.Field), StringComparer.Ordinal);
+            foreach (var kv in dict)
+                if (!known.Contains(kv.Key) && kv.Value != null)
+                    _extra[kv.Key] = kv.Value;
         }
         catch (Exception ex)
         {
@@ -115,6 +146,9 @@ public static class MesParamStore
         {
             string path = filePath ?? AppPaths.MesParamsJson;
             var dict = AllFields.ToDictionary(f => f.Field, f => Get(f.Field));
+            // 扩展字段合并写回（同名冲突以共用字段为准——共用字段已在上一步写入）
+            foreach (var kv in _extra)
+                dict.TryAdd(kv.Key, kv.Value ?? "");
             string json = JsonConvert.SerializeObject(dict, Formatting.Indented);
             string? dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))

@@ -46,17 +46,26 @@ public sealed class CuringMesPoster
     private readonly Action<string> _log;
 
     /// <summary>
+    /// 板级产品码提供者（V0.0.112）：按 (架, 层) 返回该库位扫码绑定的产品码清单
+    /// （宿主接 SlotBindingSession.GetProducts）。null=没有板级数据源，恒回退批次条码。
+    /// 为什么用委托而不是直接引用会话：Core 的过账服务不依赖扫码模块（可单测）。
+    /// </summary>
+    private readonly Func<int, int, IReadOnlyList<string>>? _boardCodesProvider;
+
+    /// <summary>
     /// 过账状态变化（顶栏展示文本，如「过账：14:00:01 进站 OK 架1层1」）。
     /// 后台线程触发，UI 订阅方必须 Dispatcher 封送（铁律 2）。
     /// </summary>
     public event Action<string>? PostingChanged;
 
     public CuringMesPoster(CuringMesOptions options,
-        Func<WorkOrderBook?> workOrderProvider, Action<string>? log = null)
+        Func<WorkOrderBook?> workOrderProvider, Action<string>? log = null,
+        Func<int, int, IReadOnlyList<string>>? boardCodesProvider = null)
     {
         _options = options;
         _workOrderProvider = workOrderProvider;
         _log = log ?? (_ => { });
+        _boardCodesProvider = boardCodesProvider;
     }
 
     /// <summary>
@@ -221,7 +230,7 @@ public sealed class CuringMesPoster
         {
             RC_NO = slot.RcNo,
             ACTION = "I",
-            BC_NO = book?.BcNo ?? "",
+            BC_NO = ResolveBcNo(rack, level, book),
             PT_NO = book?.PtNo1 ?? "",
             MAC_NO = StaticParam(_options.MacNoOf(side), "MAC_NO"),
             MAC_LOC_NO = StaticParam(_options.MacLocNoOf(side), "MAC_LOC_NO"),
@@ -237,12 +246,16 @@ public sealed class CuringMesPoster
     /// 出站链：先 API0027 固化时间（外层数组，老项目顺序）后 API0030 出站；
     /// 出站被 MES 接受（STATUS=1）→ 工单已生产数量 +1 落盘（0027 失败只报警
     /// 不挡累计——出站才是过账完成标志）。
+    /// V0.0.112：0027 是否上报由 [CuringMes] PostCureTime 控制（§9-⑫ 待确认项），
+    /// 关掉后只报进出站（URL/开关门槛不再因 0027 未配而整条跳过）。
     /// </summary>
     private async Task PostBoardOutAsync(int rack, int level, SlotPhase leavePhase, int curedSeconds)
     {
         string url27 = MesConfig.GetUrl("API0027");
         string url30 = MesConfig.GetUrl("API0030");
-        if (!CanPost(url27, "出站") || !CanPost(url30, "出站"))
+        if (!CanPost(url30, "出站"))
+            return;
+        if (_options.PostCureTime && !CanPost(url27, "出站"))
             return;
         var book = _workOrderProvider();
         string side = _options.SideOfRack(rack);
@@ -255,30 +268,34 @@ public sealed class CuringMesPoster
         }
 
         // --- API0027 固化时间（外层数组；PRA_Value 单位按配置，缺省秒=老项目口径）---
-        int timeValue = _options.TimeUnit == CuringTimeUnit.Minutes
-            ? (int)Math.Round(curedSeconds / 60.0) : curedSeconds;
-        var req27 = new MesModels.Api0027Request
+        bool ok27 = true;
+        if (_options.PostCureTime)
         {
-            RC_NO = slot.RcNo,
-            PT_NO = book?.PtNo1 ?? "",
-            MAC_NO = StaticParam(_options.MacNoOf(side), "MAC_NO"),
-            MAC_LOC_NO = StaticParam(_options.MacLocNoOf(side), "MAC_LOC_NO"),
-            PRA_CODE = StaticParam(_options.PraCode, "PRA_CODE"),
-            PRA_Value = timeValue.ToString(),
-            Collect_Datetime = Now(),
-            PLANT = StaticParam(_options.Plant, "PLANT"),
-        };
-        bool ok27 = await PostAsync(url27, JsonConvert.SerializeObject(new[] { req27 }), $"固化时间{stag}")
-            .ConfigureAwait(false);
-        Notify($"过账：{Now2()} 固化时间{stag} {(ok27 ? "OK" : "失败（详见 MES 日志）")} " +
-               $"架{rack}层{level} {leavePhase} 固化{curedSeconds}秒");
+            int timeValue = _options.TimeUnit == CuringTimeUnit.Minutes
+                ? (int)Math.Round(curedSeconds / 60.0) : curedSeconds;
+            var req27 = new MesModels.Api0027Request
+            {
+                RC_NO = slot.RcNo,
+                PT_NO = book?.PtNo1 ?? "",
+                MAC_NO = StaticParam(_options.MacNoOf(side), "MAC_NO"),
+                MAC_LOC_NO = StaticParam(_options.MacLocNoOf(side), "MAC_LOC_NO"),
+                PRA_CODE = StaticParam(_options.PraCode, "PRA_CODE"),
+                PRA_Value = timeValue.ToString(),
+                Collect_Datetime = Now(),
+                PLANT = StaticParam(_options.Plant, "PLANT"),
+            };
+            ok27 = await PostAsync(url27, JsonConvert.SerializeObject(new[] { req27 }), $"固化时间{stag}")
+                .ConfigureAwait(false);
+            Notify($"过账：{Now2()} 固化时间{stag} {(ok27 ? "OK" : "失败（详见 MES 日志）")} " +
+                   $"架{rack}层{level} {leavePhase} 固化{curedSeconds}秒");
+        }
 
         // --- API0030 出站（ACTION=O）---
         var req30 = new MesModels.Api0030Request
         {
             RC_NO = slot.RcNo,
             ACTION = "O",
-            BC_NO = book?.BcNo ?? "",
+            BC_NO = ResolveBcNo(rack, level, book),
             PT_NO = book?.PtNo1 ?? "",
             MAC_NO = StaticParam(_options.MacNoOf(side), "MAC_NO"),
             MAC_LOC_NO = StaticParam(_options.MacLocNoOf(side), "MAC_LOC_NO"),
@@ -371,6 +388,32 @@ public sealed class CuringMesPoster
     /// <summary>指定工位的工单槽（自动过账按架号映射出的 side；物料上传按钮工位同款）。</summary>
     private static WorkOrderSlot? SideSlot(WorkOrderBook? book, string side) =>
         side == "L" ? book?.Left : book?.Right;
+
+    /// <summary>
+    /// 进/出站 BC_NO 解析（V0.0.112 板级 DMC 配置化，§8.3/§9-④）：
+    ///   Batch（缺省）= 工单批次物料条码（老口径，批次级过账）；
+    ///   Board = 该库位扫码绑定的产品码按 [CuringMes] BoardCodeSeparator 拼接（板级）；
+    /// 板级无码时**回退批次并记一行日志**——宁可先对上账，也不让"进站已发、
+    /// 出站没 BC_NO"挂在 MES 台账（有进无出比口径不精确更难查）。
+    /// </summary>
+    private string ResolveBcNo(int rack, int level, WorkOrderBook? book)
+    {
+        string batch = book?.BcNo ?? "";
+        if (_options.BcNoSource != CuringMesOptions.BcNoSourceBoard)
+            return batch;
+
+        IReadOnlyList<string>? codes = _boardCodesProvider?.Invoke(rack, level);
+        var parts = codes?
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim())
+            .ToList();
+        if (parts is null || parts.Count == 0)
+        {
+            _log($"架{rack}层{level} 板级产品码为空，BC_NO 回退工单批次条码");
+            return batch;
+        }
+        return string.Join(_options.BoardCodeSeparator, parts);
+    }
 
     /// <summary>静态参数：配置优先，空回退 MES 参数记忆（mes_params.json）。</summary>
     private static string StaticParam(string configured, string memoryField) =>

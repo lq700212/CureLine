@@ -22,6 +22,7 @@ using System.Timers;
 using CureLine.Core.Comms;
 using CureLine.Core.Infrastructure;
 using CureLine.Core.Mes;
+using CureLine.Core.Mes.Posting;
 using CureLine.Core.Modes;
 using CureLine.Core.Security;
 using CureLine.Core.Services;
@@ -34,6 +35,9 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
 {
     private readonly IDialogService _dialogs;
     private MultiMachineManager? _multi;
+    /// <summary>整线过账引擎（配置驱动，V0.0.112）：与机台网关并行跑，
+    /// 读 mes_posting.json 的任务触发字→组包→POST；Enabled=false 时静默。</summary>
+    private MesPostingEngine? _posting;
     private readonly bool _useSim;
     private readonly object _simLock = new();
     private readonly List<(int Id, SimulatedStationClient Client)> _simClients = new(); // 演示触发/模拟触发按钮用（带机台号，卡片日志归属用）
@@ -46,7 +50,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
 
     // ---- 多机状态 ----
     private int _selectedViewIndex;
-    private int _gridColumns = 4;
+    private int _gridColumns = 3;   // V0.0.115：6 条网线 3 列×2 行
     private string _scanCycleText = "";
     private string _clockText = "";
     private string _connectText = "";
@@ -74,7 +78,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
                 line => ShowStationDetail(line)));
         }
         ViewOptions.Add(Tr("全部机台"));
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < PanelCount; i++)
             ViewOptions.Add($"{i + 1}号-{MesLogger.StationNames[i]}");
 
         InitMulti();
@@ -90,6 +94,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
         ShowLogCommand = new RelayCommand(() => _dialogs.ShowMesLog(-1));
         ShowDebugCommand = new RelayCommand(() => _dialogs.ShowMesDebug());
         ShowGatewayCommand = new RelayCommand(ShowGateway);
+        ShowPostingCommand = new RelayCommand(ShowPosting);
         ShowChangePwdCommand = new RelayCommand(ShowChangePwd);
         ShowShortcutCommand = new RelayCommand(ShowShortcut);
         SwitchLanguageCommand = new RelayCommand(SwitchLanguage);
@@ -141,6 +146,13 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
     /// <summary>网关设置钮显隐（仅 dev 可见，XAML 经转换器绑 Visibility）。</summary>
     public bool GatewayVisible => _role == LoginRole.Dev;
 
+    /// <summary>
+    /// 过账映射钮显隐（V0.0.115）：管理员+（程序②只有 admin/dev 两档，均属管理角色）。
+    /// 与"网关设置"分开：映射表是**业务口径**（现场工程师常用），网关设置是**通讯地址**
+    /// （dev 专属）——不该让现场改个 PRA_CODE 还要 dev 账号。
+    /// </summary>
+    public bool PostingVisible => RunModeSettings.IsLoggedIn(_role);
+
     public bool GatewayEnabled => _role == LoginRole.Dev;
     public bool SettingsItemEnabled => RunModeSettings.IsLoggedIn(_role);
 
@@ -156,6 +168,8 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
     /// <summary>模拟触发按钮文案。</summary>
     public string BtnMockText => Tr("模拟触发");
     public string BtnGatewayText => Tr("网关设置");
+    /// <summary>过账映射菜单项文案（V0.0.115）。</summary>
+    public string BtnPostingText => Tr("过账映射");
     public string BtnChangePwdText => Tr("修改密码");
     public string BtnShortcutText => Tr("快捷方式");
     public string BtnLangText =>
@@ -164,6 +178,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
     public RelayCommand ShowLogCommand { get; }
     public RelayCommand ShowDebugCommand { get; }
     public RelayCommand ShowGatewayCommand { get; }
+    public RelayCommand ShowPostingCommand { get; }
     public RelayCommand ShowChangePwdCommand { get; }
     public RelayCommand ShowShortcutCommand { get; }
     public RelayCommand SwitchLanguageCommand { get; }
@@ -231,6 +246,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
         Raise(nameof(LoginHeader));
         Raise(nameof(BtnLoginText));
         Raise(nameof(GatewayVisible));
+        Raise(nameof(PostingVisible));
         Raise(nameof(GatewayEnabled));
         Raise(nameof(SettingsItemEnabled));
     }
@@ -285,6 +301,22 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
         }
         if (_dialogs.ShowGatewayConfig())
             RestartConnections();
+    }
+
+    /// <summary>
+    /// 过账映射窗（V0.0.115）：管理员+ 可进——现场改 PLC 地址/系数/PRA_CODE 的主入口。
+    /// 保存成功 → InitPosting 重载映射表并重建引擎（不重启程序、不重连机台）；
+    /// 顶栏统计与卡片沿用既有事件链，无需额外刷新。
+    /// </summary>
+    private void ShowPosting()
+    {
+        if (!RequireLogin())
+            return;
+        if (_dialogs.ShowMesPosting())
+        {
+            InitPosting();
+            _dialogs.ShowMessage("过账映射已保存并生效。", "保存成功");
+        }
     }
 
     /// <summary>
@@ -411,6 +443,17 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
     // ================= 多机 =================
 
     public ObservableCollection<StationPanelViewModel> Stations { get; } = new();
+
+    /// <summary>
+    /// 主窗"全部机台"网格与视图下拉只列前 6 个（V0.0.115：现场 6 条网线 =
+    /// 4 条装配线体 + 2 套固化架）；7/8 号仍在 AppConfig 里可配（网关配置窗），
+    /// 只是不占主窗版面——将来加第 7 条线时把本值调大即可（K 线体动态扩展点）。
+    /// </summary>
+    public const int PanelCount = 6;
+
+    /// <summary>要渲染的面板（前 PanelCount 个；事件/日志仍按 8 槽全量记账）。</summary>
+    public IReadOnlyList<StationPanelViewModel> VisibleStations =>
+        Stations.Take(PanelCount).ToList();
     public ObservableCollection<string> ViewOptions { get; } = new();
 
     public int SelectedViewIndex
@@ -484,6 +527,88 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
             RefreshSummary();
         });
         StartDemoTriggers();
+        InitPosting();
+    }
+
+    // ================= 整线过账引擎（配置驱动，V0.0.112） =================
+    //
+    // 与 6 接口"搬运"网关并行：网关管 PLC 组好 JSON 放 R 区的老口径；本引擎管
+    // "上位机从 PLC 读散值+扫码+计时，自己按配置组报文"的新口径。两者共用同一
+    // 条机台连接（StationGateway.Client），触发字按 mes_posting.json 各配各的，
+    // 互不干扰；Enabled=false 时整条链路静默（出厂缺省）。
+
+    private void InitPosting()
+    {
+        _posting?.Dispose();
+        _posting = null;
+
+        MesPostingProfile profile;
+        try
+        {
+            profile = MesPostingProfileStore.Load(AppPaths.MesPostingJson, out List<string> issues);
+            foreach (string issue in issues)
+            {
+                string text = issue;
+                UiInvoke(() => LocalLog($"{Tr("过账映射")}: {text}", -1));
+            }
+        }
+        catch (Exception ex)
+        {
+            string err = ex.Message;
+            UiInvoke(() => LocalLog(Tr("过账映射加载失败") + ": " + err, -1));
+            return;
+        }
+
+        // 引擎日志在后台线程触发 → 必须封送 UI 线程再进操作日志（ObservableCollection 非线程安全）。
+        _posting = new MesPostingEngine(profile, FindStationClient,
+            msg => UiInvoke(() => LocalLog(msg, -1)));
+
+        _posting.TaskTriggered += (taskId, stationIndex, when) => UiInvoke(() =>
+        {
+            _todayTriggered++;
+            LocalLog($"{Tr("过账任务触发")}: {taskId} ({when})", stationIndex);
+            RefreshSummary();
+        });
+
+        _posting.ApiDone += r => UiInvoke(() =>
+        {
+            if (r.StationIndex is >= 0 and < 8)
+                Stations[r.StationIndex].OnApiDone(
+                    new ApiResult(r.StationIndex, r.Api, r.Ok, r.Ok ? "1" : "2", r.Message, 0));
+            if (r.Ok) _todayOk++; else _todayFail++;
+            _mesLastOk = r.Ok;
+            _mesLastTime = DateTime.Now.ToString("HH:mm:ss");
+            RefreshSummary();
+        });
+
+        _posting.Start();
+
+        bool enabled = profile.Enabled;
+        int count = profile.Tasks.Count;
+        UiInvoke(() => LocalLog(enabled
+            ? $"{Tr("整线过账已启用")}: {count} 个任务"
+            : Tr("整线过账未启用（config\\mes_posting.json Enabled=false）"), -1));
+    }
+
+    /// <summary>按机台槽位取"已连上"的客户端（引擎与网关共用同一条连接）。</summary>
+    private IStationClient? FindStationClient(int stationIndex)
+    {
+        MultiMachineManager? mgr = _multi;
+        if (mgr == null)
+            return null;
+        try
+        {
+            // 快照遍历：RestartConnections 会在后台 Dispose/重建 Manager（Stations
+            // 集合可能同时被 Clear），引擎线程不能因此抛（宁可本拍跳过）。
+            foreach (StationGateway gw in mgr.Stations.ToArray())
+                if (gw.Id == stationIndex && gw.Client.IsConnected)
+                    return gw.Client;
+        }
+        catch
+        {
+            // 集合正在重建：本拍按"未连接"跳过，下一拍自然恢复。
+        }
+        return null;
     }
 
     // ================= 演示触发（仅 Simulate=1，真机零影响） =================
@@ -603,9 +728,11 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void ApplyViewFilter()
     {
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < PanelCount; i++)
             Stations[i].Visible = _selectedViewIndex == 0 || _selectedViewIndex - 1 == i;
-        GridColumns = _selectedViewIndex == 0 ? 4 : 1;
+        // 6 条网线：全部视图 3 列 ×2 行（4 装配 + 2 固化架排两行）；
+        // 单机视图 1 列。
+        GridColumns = _selectedViewIndex == 0 ? 3 : 1;
         Raise(nameof(IsAllView));
         Raise(nameof(IsSingleView));
         Raise(nameof(SinglePanel));
@@ -627,7 +754,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
 
     /// <summary>单机视图选中的面板（未选=0 号占位，视图不渲染其内容）。</summary>
     public StationPanelViewModel SinglePanel =>
-        Stations[Math.Clamp(_selectedViewIndex - 1, 0, 7)];
+        Stations[Math.Clamp(_selectedViewIndex - 1, 0, PanelCount - 1)];
 
     public string ScanIntervalText => $"{AppConfig.ScanIntervalMs} ms";
 
@@ -778,6 +905,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
         _disposed = true;
         _clock.Stop();
         _clock.Dispose();
+        _posting?.Dispose();
         _multi?.Dispose();
     }
 }

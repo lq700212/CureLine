@@ -63,7 +63,7 @@ public class IoTestViewModelTests
         Assert.Equal(20, vm2.RackCount);
         Assert.Equal(30, vm2.Slots.Count);
         Assert.All(vm2.Slots, s => Assert.InRange(s.Rack, 11, 20));
-        Assert.Equal(new[] { "2号固化架" }, vm2.Machines);
+        Assert.Equal(new[] { "C线固化架" }, vm2.Machines);
         Assert.False(vm2.IsMachinePickerVisible);
 
         // 卡标题=库位编码-层名（架内站号口径，与主窗同源：架 11 层 1 → A01-上层）
@@ -107,7 +107,7 @@ public class IoTestViewModelTests
         var vm = new CureStation.ViewModels.IoTestViewModel(bus, config);
 
         // 下拉两个选项（只列有绑定的机台段），默认选中第一项=1 号固化架
-        Assert.Equal(new[] { "1号固化架", "2号固化架" }, vm.Machines);
+        Assert.Equal(new[] { "A线固化架", "C线固化架" }, vm.Machines);
         Assert.True(vm.IsMachinePickerVisible);
         Assert.Equal(0, vm.SelectedMachineOrdinal);
         Assert.All(vm.Slots, s => Assert.InRange(s.Rack, 1, 10));
@@ -120,7 +120,7 @@ public class IoTestViewModelTests
         // 行优先契约：第一行=层 1 的 10 架（先层后架，与主窗一致）
         Assert.Equal(Enumerable.Range(11, 10).ToArray(),
             vm.Slots.Take(10).Select(s => s.Rack).ToArray());
-        Assert.Contains(vm.LogLines, l => l.Contains("[机台] 切换到 2号固化架"));
+        Assert.Contains(vm.LogLines, l => l.Contains("[机台] 切换到 C线固化架"));
 
         // 切回 1 号：回架 1~10
         vm.SelectedMachineOrdinal = 0;

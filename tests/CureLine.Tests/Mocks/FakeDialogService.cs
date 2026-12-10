@@ -64,6 +64,15 @@ public class FakeDialogService : IDialogService
 
     public void ShowMesDebug() => Calls.Add("MesDebug");
 
+    /// <summary>过账映射窗：默认不"保存"（返回 false）；用例可置 true 验重载链。</summary>
+    public bool PostingSavedResult { get; set; }
+
+    public bool ShowMesPosting()
+    {
+        Calls.Add("MesPosting");
+        return PostingSavedResult;
+    }
+
     /// <summary>ShowLicenseActivation 的桩返回值（true=激活成功）。</summary>
     public bool LicenseActivationResult { get; set; }
 

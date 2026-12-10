@@ -1,0 +1,167 @@
+<ui:ChromeDialogWindow x:Class="CimGateway.MesPostingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:ui="clr-namespace:Kaleidoscope.UI.Views;assembly=Kaleidoscope.UI"
+        xmlns:vm="clr-namespace:CimGateway.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:MesPostingViewModel, IsDesignTimeCreatable=False}"
+        Icon="Assets/app.ico"
+        Title="{Binding TitleText, FallbackValue='整线过账映射'}" Width="1300" Height="700"
+        WindowStartupLocation="CenterScreen" MinWidth="1060" MinHeight="540"
+        Resizeable="True" FontSize="13"
+        Foreground="{DynamicResource Brush.Fresh.FgMid}">
+    <!-- 过账映射窗（MVVM，V0.0.115）：线体（6 条网线）→ 工站 → 上报项三层联动，
+         现场可直接改 PLC 地址/系数/PRA_CODE 后保存（保存即重载引擎）。
+         取色全走 Brush.Fresh.*（双主题同名异值）。 -->
+    <DockPanel Margin="16,12,16,14">
+        <!-- 顶部：总开关 + 保存/打开文件 + 文件路径 -->
+        <Border DockPanel.Dock="Top" Style="{StaticResource FreshCardBorder}" Padding="10,8" Margin="0,0,0,8">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <CheckBox Content="启用过账" Cursor="Hand"
+                              IsChecked="{Binding EditEnabled, FallbackValue=False}"
+                              ToolTip="勾选后引擎才轮询触发字；出厂 false（确认地址后再开）"/>
+                    <Button Content="{Binding SaveText, FallbackValue='保存'}" Height="30" Margin="16,0,0,0"
+                            Command="{Binding SaveCommand}"
+                            Style="{StaticResource FreshPrimaryButton}" Tag="{StaticResource Geo.Save}"
+                            ToolTip="写入 config\mes_posting.json 并立即重载引擎"/>
+                    <Button Content="{Binding OpenFolderText, FallbackValue='打开文件'}" Height="30" Margin="8,0,0,0"
+                            Command="{Binding OpenFolderCommand}"
+                            Style="{StaticResource FreshButton}" Tag="{StaticResource Geo.Config}"
+                            ToolTip="打开映射表所在目录（用记事本也能改）"/>
+                </StackPanel>
+                <TextBlock Text="{Binding TipText, FallbackValue='6 条网线：4 条装配线体（本程序执行）+ 2 套固化架（固化程控执行，只展示）'}"
+                           Foreground="{DynamicResource Brush.Fresh.FgDim}" FontSize="11.5"
+                           TextWrapping="Wrap" Margin="0,6,0,0"/>
+                <TextBlock Text="{Binding FilePathText, FallbackValue='config\\mes_posting.json'}"
+                           Foreground="{DynamicResource Brush.Fresh.FgDim}" FontSize="11"
+                           TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 底部：校验提示 -->
+        <Border DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <TextBlock Text="{Binding IssuesText, FallbackValue='配置校验通过'}"
+                       FontSize="11.5" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Brush.Fresh.FgMid}"/>
+        </Border>
+
+        <!-- 主体三栏：线体 / 工站 / 详情 -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="165"/>
+                <ColumnDefinition Width="215"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 线体列 -->
+            <Border Grid.Column="0" Style="{StaticResource FreshCardBorder}" Margin="0,0,8,0">
+                <DockPanel Margin="8,6,8,8">
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource SectionTitle}"
+                               Text="线体（6 条网线）"/>
+                    <ListBox Margin="0,6,0,0" BorderThickness="0" Background="Transparent"
+                             ItemsSource="{Binding Lines}"
+                             SelectedItem="{Binding SelectedLine}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="2,4">
+                                    <TextBlock Text="{Binding Name, FallbackValue='Offline-A'}"
+                                               FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Summary, FallbackValue='0 个工站'}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- 工站列 -->
+            <Border Grid.Column="1" Style="{StaticResource FreshCardBorder}" Margin="0,0,8,0">
+                <DockPanel Margin="8,6,8,8">
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource SectionTitle}" Text="工站"/>
+                    <ListBox Margin="0,6,0,0" BorderThickness="0" Background="Transparent"
+                             ItemsSource="{Binding Tasks}"
+                             SelectedItem="{Binding SelectedTask}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="2,4">
+                                    <TextBlock Text="{Binding Name, FallbackValue='A-OP10'}"
+                                               TextWrapping="Wrap" FontSize="12"/>
+                                    <TextBlock Text="{Binding OwnerText, FallbackValue='本程序执行'}"
+                                               FontSize="10.5"
+                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- 详情列 -->
+            <Border Grid.Column="2" Style="{StaticResource FreshCardBorder}">
+                <DockPanel Margin="10,8,10,10">
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding TaskHeader, FallbackValue='选择左侧工站查看上报项'}"
+                               FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding OwnerHint, FallbackValue=''}"
+                               Foreground="{DynamicResource Brush.Fresh.FgDim}" FontSize="11.5"
+                               TextWrapping="Wrap" Margin="0,4,0,0"/>
+
+                    <!-- 工站级可编辑（触发字/机台号） -->
+                    <UniformGrid DockPanel.Dock="Top" Columns="4" Margin="0,8,0,6"
+                                 IsEnabled="{Binding IsOwnedByThisApp, FallbackValue=True}">
+                        <StackPanel Margin="0,0,6,0">
+                            <TextBlock Text="开始触发字" FontSize="11" ToolTip="PLC 置 1 → 执行进站/开始采集"/>
+                            <TextBox Style="{StaticResource FreshInput}" Text="{Binding SelectedTask.Switch, FallbackValue=''}"
+                                     ToolTip="示例地址，电气终版表到位后改这里"/>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,6,0">
+                            <TextBlock Text="结束触发字" FontSize="11" ToolTip="PLC 置 1 → 执行出站/结算"/>
+                            <TextBox Style="{StaticResource FreshInput}" Text="{Binding SelectedTask.SwitchStop, FallbackValue=''}"/>
+                        </StackPanel>
+                        <StackPanel Margin="0,0,6,0">
+                            <TextBlock Text="机台号" FontSize="11" ToolTip="MES MAC_NO（留空取默认/参数记忆）"/>
+                            <TextBox Style="{StaticResource FreshInput}" Text="{Binding SelectedTask.MacNo, FallbackValue=''}"/>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="位置号" FontSize="11" ToolTip="MES MAC_LOC_NO"/>
+                            <TextBox Style="{StaticResource FreshInput}" Text="{Binding SelectedTask.MacLocNo, FallbackValue=''}"/>
+                        </StackPanel>
+                    </UniformGrid>
+
+                    <TextBlock DockPanel.Dock="Top" Text="上报项（地址/系数/编号可直接改，保存即生效）"
+                               FontSize="11.5" Margin="0,4,0,4"
+                               Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+
+                    <!-- Items 表：显式 IsReadOnly=False（App.xaml 隐式 DataGrid 缺省只读，
+                         不显式覆盖=列改不了，V0.0.46 血泪）。 -->
+                    <DataGrid ItemsSource="{Binding Items}"
+                              AutoGenerateColumns="False" IsReadOnly="False"
+                              CanUserAddRows="False" CanUserDeleteRows="False"
+                              HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                              RowHeight="26" FontSize="12"
+                              IsEnabled="{Binding IsOwnedByThisApp, FallbackValue=True}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="项名" Binding="{Binding Key}" Width="118" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="接口" Binding="{Binding Api}" Width="54" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="时机" Binding="{Binding When}" Width="84" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="来源" Binding="{Binding SourceText}" Width="66" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="PRA_CODE" Binding="{Binding PraCode}" Width="98"/>
+                            <DataGridTextColumn Header="字段" Binding="{Binding Field}" Width="98"/>
+                            <DataGridTextColumn Header="地址" Binding="{Binding Address}" Width="68"/>
+                            <DataGridTextColumn Header="长度" Binding="{Binding Length}" Width="38"/>
+                            <DataGridTextColumn Header="系数" Binding="{Binding Scale}" Width="42"/>
+                            <DataGridTextColumn Header="小数" Binding="{Binding Digits}" Width="34"/>
+                            <DataGridTextColumn Header="固定值" Binding="{Binding ValueText}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</ui:ChromeDialogWindow>
