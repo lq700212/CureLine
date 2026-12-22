@@ -589,18 +589,20 @@ public sealed class SlotProductTraceStore
     }
 
     /// <summary>
-    /// 库位汇总（视图口径：一个库位一行）。筛选口径：库位码模糊 + 时间范围
-    /// 按"最近一次绑定"落在范围内。
+    /// 库位汇总（视图口径：一个库位一行）。筛选口径：库位码前缀模糊 + 时间范围
+    /// 按"最近一次绑定"落在范围内 + SN/结束原因按"该库位存在同时满足条件的
+    /// 产品记录"筛库位（汇总行本身仍是该库位全量聚合，不是只汇总命中件）。
+    /// 视图别名固定为 s（WHERE 子句由 BuildSummaryWhere 生成，EXISTS 关联靠它）。
     /// </summary>
     public List<SlotTraceSummaryRow> QuerySummary(SlotTraceFilter filter, int skip, int take)
     {
         var (where, ps) = BuildSummaryWhere(filter);
         string sql =
-            "SELECT rack, level, location_code, product_count, finished_count, " +
-            "abnormal_count, active_count, COALESCE(first_bound_at,'') AS first_bound_at, " +
-            "COALESCE(last_left_at,'') AS last_left_at, cured_minutes " +
-            "FROM slot_trace_summary" + where +
-            " ORDER BY rack, level LIMIT @take OFFSET @skip";
+            "SELECT s.rack, s.level, s.location_code, s.product_count, s.finished_count, " +
+            "s.abnormal_count, s.active_count, COALESCE(s.first_bound_at,'') AS first_bound_at, " +
+            "COALESCE(s.last_left_at,'') AS last_left_at, s.cured_minutes " +
+            "FROM slot_trace_summary s" + where +
+            " ORDER BY s.rack, s.level LIMIT @take OFFSET @skip";
         ps["@take"] = take;
         ps["@skip"] = skip;
 
@@ -630,7 +632,7 @@ public sealed class SlotProductTraceStore
     {
         var (where, ps) = BuildSummaryWhere(filter);
         object? v = _db.ExecuteScalar(
-            "SELECT COUNT(1) FROM slot_trace_summary" + where, ps);
+            "SELECT COUNT(1) FROM slot_trace_summary s" + where, ps);
         return v == null ? 0 : Convert.ToInt32(v);
     }
 
@@ -771,13 +773,14 @@ public sealed class SlotProductTraceStore
         }
         if (!string.IsNullOrWhiteSpace(filter.LocationCode))
         {
-            parts.Add("location_code LIKE @loc");
-            ps["@loc"] = filter.LocationCode.Trim() + "%";
+            parts.Add("location_code LIKE @loc ESCAPE '\\'");
+            ps["@loc"] = EscapeLike(filter.LocationCode.Trim()) + "%";
         }
         if (!string.IsNullOrWhiteSpace(filter.ProductSn))
         {
-            parts.Add("product_sn LIKE @sn");
-            ps["@sn"] = "%" + filter.ProductSn.Trim() + "%";
+            // SN 模糊包含：%关键字% 命中任意片段；%/_/\ 先转义再拼，按字面量匹配。
+            parts.Add("product_sn LIKE @sn ESCAPE '\\'");
+            ps["@sn"] = "%" + EscapeLike(filter.ProductSn.Trim()) + "%";
         }
         if (filter.EndReason != SlotTraceEndReason.None)
         {
@@ -787,28 +790,65 @@ public sealed class SlotProductTraceStore
         return (parts.Count > 0 ? " WHERE " + string.Join(" AND ", parts) : "", ps);
     }
 
-    /// <summary>汇总筛选条件 → WHERE 子句 + 参数字典（时间范围按最近一次绑定时刻口径）。</summary>
+    /// <summary>
+    /// 汇总筛选条件 → WHERE 子句 + 参数字典。
+    /// 时间范围按最近一次绑定时刻口径（last_bound_at）；库位码前缀模糊；
+    /// SN/结束原因按"该库位存在同时满足这两项条件的产品流水行"筛库位——
+    /// 汇总行数字仍是该库位全量聚合（口径与视图定义一致，不能只聚合命中件，
+    /// 否则汇总卡数字会和"库位全貌"矛盾）。子查询里视图固定别名 s。
+    /// </summary>
     private static (string Where, Dictionary<string, object?> Params) BuildSummaryWhere(SlotTraceFilter filter)
     {
         var parts = new List<string>();
         var ps = new Dictionary<string, object?>();
         if (!string.IsNullOrWhiteSpace(filter.LocationCode))
         {
-            parts.Add("location_code LIKE @loc");
-            ps["@loc"] = filter.LocationCode.Trim() + "%";
+            parts.Add("s.location_code LIKE @loc ESCAPE '\\'");
+            ps["@loc"] = EscapeLike(filter.LocationCode.Trim()) + "%";
         }
         if (!string.IsNullOrWhiteSpace(filter.From))
         {
-            parts.Add("last_bound_at >= @from");
+            parts.Add("s.last_bound_at >= @from");
             ps["@from"] = filter.From;
         }
         if (!string.IsNullOrWhiteSpace(filter.To))
         {
-            parts.Add("last_bound_at <= @to");
+            parts.Add("s.last_bound_at <= @to");
             ps["@to"] = filter.To;
+        }
+        bool hasSn = !string.IsNullOrWhiteSpace(filter.ProductSn);
+        bool hasReason = filter.EndReason != SlotTraceEndReason.None;
+        if (hasSn || hasReason)
+        {
+            // 同一件产品要同时满足 SN 与结束原因（与明细 BuildWhere 的 AND 同口径），
+            // 故两项条件收进同一个 EXISTS，而不是拆成两个互不相干的 EXISTS。
+            var sub = new List<string>
+            {
+                "t.rack = s.rack", "t.level = s.level", "t.location_code = s.location_code",
+            };
+            if (hasSn)
+            {
+                sub.Add("t.product_sn LIKE @sn ESCAPE '\\'");
+                ps["@sn"] = "%" + EscapeLike(filter.ProductSn!.Trim()) + "%";
+            }
+            if (hasReason)
+            {
+                sub.Add("t.end_reason = @er");
+                ps["@er"] = (int)filter.EndReason;
+            }
+            parts.Add("EXISTS (SELECT 1 FROM slot_product_trace t WHERE " +
+                      string.Join(" AND ", sub) + ")");
         }
         return (parts.Count > 0 ? " WHERE " + string.Join(" AND ", parts) : "", ps);
     }
+
+    /// <summary>
+    /// LIKE 字面量转义（配合 SQL 的 ESCAPE '\'）：反斜杠先转（否则会把后面
+    /// 补上的转义符再转一次），再转 % 与 _——保证用户输入的 %/_ 按普通字符查，
+    /// 不会把 "SN_1" 当通配符匹配到 "SN-1"。
+    /// </summary>
+    private static string EscapeLike(string raw) =>
+        raw.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 
     /// <summary>聚合结果转 int（SQLite SUM 空集返回 null）。</summary>
     private static int ToInt(object? v) =>

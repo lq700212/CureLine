@@ -283,4 +283,151 @@ public class SlotProductTraceStoreTests : IDisposable
         store.AddBound(1, 1, "SN-1", At());
         Assert.Equal(1, store.Count(new SlotTraceFilter()));
     }
+
+    // ---------- 查询筛选加固（V0.0.116：SN 模糊包含 + 通配符字面量 + 汇总同源） ----------
+
+    [Fact(DisplayName = "追溯库：SN 模糊包含（前缀/中缀/后缀都命中，ASCII 不区分大小写）")]
+    public void Store_Filter_SnFuzzy_Contains()
+    {
+        var store = MakeStore();
+        store.AddBound(1, 1, "SN-ALPHA-001", At(8, 0));
+        store.AddBound(1, 2, "XX-Beta-002", At(8, 1));
+        store.AddBound(1, 3, "GAMMA-999", At(8, 2));
+
+        // 前缀
+        Assert.Equal("SN-ALPHA-001",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = "SN-AL" }, 0, 50)).ProductSn);
+        // 中缀 + 小写（SQLite LIKE 对 ASCII 不区分大小写）
+        Assert.Equal("XX-Beta-002",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = "beta" }, 0, 50)).ProductSn);
+        // 后缀
+        Assert.Equal("GAMMA-999",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = "999" }, 0, 50)).ProductSn);
+        // Count 与 Query 同口径
+        Assert.Equal(1, store.Count(new SlotTraceFilter { ProductSn = "beta" }));
+        // 无命中
+        Assert.Empty(store.Query(new SlotTraceFilter { ProductSn = "NOPE" }, 0, 50));
+        Assert.Equal(0, store.Count(new SlotTraceFilter { ProductSn = "NOPE" }));
+    }
+
+    [Fact(DisplayName = @"追溯库：SN 里的 %/_/\ 按字面量匹配，不当通配符")]
+    public void Store_Filter_SnWildcards_AreLiterals()
+    {
+        var store = MakeStore();
+        store.AddBound(1, 1, "SN_1", At(8, 0));
+        store.AddBound(1, 2, "SN-1", At(8, 1));
+        store.AddBound(1, 3, "SN%X", At(8, 2));
+        store.AddBound(1, 4, @"SN\1", At(8, 3));
+
+        // _ 是字面量：只命中 SN_1，不会把 SN-1 当"任意一字符"带出来
+        Assert.Equal("SN_1",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = "SN_1" }, 0, 50)).ProductSn);
+        Assert.Equal(1, store.Count(new SlotTraceFilter { ProductSn = "SN_1" }));
+
+        // % 是字面量：只命中 SN%X
+        Assert.Equal("SN%X",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = "SN%X" }, 0, 50)).ProductSn);
+        // 只输入 % 不能命中全表，只命中真正含 % 的那一件
+        Assert.Equal("SN%X",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = "%" }, 0, 50)).ProductSn);
+
+        // 反斜杠本身也按字面量（转义符顺序正确：先转 \ 再转 %/_）
+        Assert.Equal(@"SN\1",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = @"SN\1" }, 0, 50)).ProductSn);
+        Assert.Equal(@"SN\1",
+            Assert.Single(store.Query(new SlotTraceFilter { ProductSn = @"\" }, 0, 50)).ProductSn);
+    }
+
+    [Fact(DisplayName = "追溯库：库位码筛选里的 %/_ 按字面量（前缀模糊但不吃通配符）")]
+    public void Store_Filter_LocationWildcards_AreLiterals()
+    {
+        var store = MakeStore();
+        store.AddBound(1, 1, "SN-1", At(8, 0));   // A01
+        store.AddBound(2, 1, "SN-2", At(8, 1));   // B02
+
+        // 正常前缀：A0 命中 A01
+        Assert.Equal(1, store.Count(new SlotTraceFilter { LocationCode = "A0" }));
+        // 下划线按字面量：A_1 不匹配 A01
+        Assert.Equal(0, store.Count(new SlotTraceFilter { LocationCode = "A_1" }));
+        Assert.Equal(0, store.CountSummary(new SlotTraceFilter { LocationCode = "A_1" }));
+        // % 按字面量：A% 与单独的 % 都不能把库位带出来
+        Assert.Equal(0, store.Count(new SlotTraceFilter { LocationCode = "A%" }));
+        Assert.Equal(0, store.Count(new SlotTraceFilter { LocationCode = "%" }));
+        Assert.Equal(0, store.CountSummary(new SlotTraceFilter { LocationCode = "%" }));
+    }
+
+    [Fact(DisplayName = "追溯库：汇总按 SN 筛库位（多件库位只命中一件，行数字仍是该库位全量）")]
+    public void Store_SummaryView_SnFilter_KeepsWholeSlotNumbers()
+    {
+        var store = MakeStore();
+        store.AddBound(1, 1, "SN-A", At(8, 0));
+        store.AddBound(1, 1, "SN-B", At(8, 1));
+        store.AddBound(2, 1, "SN-C", At(8, 2));
+        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
+        store.MarkLeft(2, 1, At(9, 2), 90, SlotTraceEndReason.Released);
+
+        // 按 SN 片段筛：只出 A01 一行；汇总数字仍是 A01 全量 2 件（不是只算命中的 1 件）
+        var a01 = Assert.Single(store.QuerySummary(new SlotTraceFilter { ProductSn = "SN-A" }, 0, 50));
+        Assert.Equal("A01", a01.LocationCode);
+        Assert.Equal(2, a01.ProductCount);
+        Assert.Equal(1, store.CountSummary(new SlotTraceFilter { ProductSn = "SN-A" }));
+        Assert.Equal(0, store.CountSummary(new SlotTraceFilter { ProductSn = "NOPE" }));
+
+        // 通配符同样按字面量：SN_ 不命中 SN-A/SN-B/SN-C，单独的 % 也不命中任何库位
+        Assert.Equal(0, store.CountSummary(new SlotTraceFilter { ProductSn = "SN_" }));
+        Assert.Equal(0, store.CountSummary(new SlotTraceFilter { ProductSn = "%" }));
+    }
+
+    [Fact(DisplayName = "追溯库：汇总按结束原因筛库位（存在该原因的件即命中）")]
+    public void Store_SummaryView_EndReasonFilter()
+    {
+        var store = MakeStore();
+        store.AddBound(1, 1, "SN-1", At(8, 0));
+        store.AddBound(1, 1, "SN-2", At(8, 1));
+        store.AddBound(2, 1, "SN-3", At(8, 2));
+        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 20);
+        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
+        store.MarkLeft(2, 1, At(9, 2), 90, SlotTraceEndReason.Released);
+
+        // 中途取出只在 A01：汇总只出 A01，行数字仍全量（2 件、正常 1、异常 1）
+        var taken = Assert.Single(store.QuerySummary(
+            new SlotTraceFilter { EndReason = SlotTraceEndReason.TakenOut }, 0, 50));
+        Assert.Equal("A01", taken.LocationCode);
+        Assert.Equal(2, taken.ProductCount);
+        Assert.Equal(1, taken.AbnormalCount);
+        // 正常放行两库位都有
+        Assert.Equal(2, store.CountSummary(new SlotTraceFilter { EndReason = SlotTraceEndReason.Released }));
+    }
+
+    [Fact(DisplayName = "追溯库：汇总 SN + 结束原因要求同一件同时满足（不能各命中一件拼出来）")]
+    public void Store_SummaryView_SnAndReason_SameProduct()
+    {
+        var store = MakeStore();
+        // 同库位两件：SN-RELEASE 正常放行，SN-TAKEN 中途取出
+        store.AddBound(1, 1, "SN-RELEASE", At(8, 0));
+        store.AddBound(1, 1, "SN-TAKEN", At(8, 1));
+        store.MarkTakenOut(1, 1, "SN-TAKEN", At(8, 30), 20);
+        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
+
+        // 明细口径：SN-RELEASE 且 中途取出 = 0 条（同一件不满足）
+        Assert.Equal(0, store.Count(new SlotTraceFilter
+        {
+            ProductSn = "SN-RELEASE", EndReason = SlotTraceEndReason.TakenOut,
+        }));
+        // 汇总必须同口径：拆成两个独立 EXISTS 会误命中 A01
+        Assert.Equal(0, store.CountSummary(new SlotTraceFilter
+        {
+            ProductSn = "SN-RELEASE", EndReason = SlotTraceEndReason.TakenOut,
+        }));
+        Assert.Empty(store.QuerySummary(new SlotTraceFilter
+        {
+            ProductSn = "SN-RELEASE", EndReason = SlotTraceEndReason.TakenOut,
+        }, 0, 50));
+
+        // 同一件同时满足才命中
+        Assert.Equal(1, store.CountSummary(new SlotTraceFilter
+        {
+            ProductSn = "SN-TAKEN", EndReason = SlotTraceEndReason.TakenOut,
+        }));
+    }
 }

@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:CureStation.ViewModels"
         xmlns:local="clr-namespace:CureStation"
+        xmlns:ui="clr-namespace:Kaleidoscope.UI.Views;assembly=Kaleidoscope.UI"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:TraceReportViewModel, IsDesignTimeCreatable=False}"
@@ -25,158 +26,29 @@
     <Window.Resources>
         <local:TraceReasonConverter x:Key="ReasonText"/>
         <local:BoolMarkConverter x:Key="BoolMark"/>
-        <!-- ============ 时间筛选（V0.0.100 参考 HJVision mFormMesRecord 重做） ============
-             HJVision 口径：一侧一个 "yyyy-MM-dd HH:mm" 整框（150px）——本窗加宽到
-             170px 才装得下：WPF 无 CustomFormat，日期段 TextBlock 要完整铺出
-             "yyyy-MM-dd"（12 号字约 62~67px）+ 日历图标 + 分隔线 + 时刻下拉 62px，
-             150px 时日期被裁成 "2026-12-"（用户目检实测）：
-             外层 FieldShell 输入框壳（FreshInput 同观感：悬停换边/聚焦变主蓝边），
-             内部 = 无边框 DatePicker（自绘模板：日历图标钮 + PART_Popup 弹出）
-             + 1px 分隔线 + 无边框时刻下拉。日历弹出层保持系统缺省样式：弹层是
-             瞬时交互控件，深浅主题差异可接受，不做整套 Calendar 深模板。 -->
-        <Style x:Key="FieldShell" TargetType="Border">
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="Background" Value="{DynamicResource Brush.Fresh.InputBg}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Fresh.Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="4"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Fresh.ButtonHoverBorder}"/>
-                </Trigger>
-                <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Fresh.Accent}"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-        <!-- 无边框日期段（DatePicker 四模板件名 PART_Root/PART_TextBox/PART_Button/
-             PART_Popup 必守——DatePicker.OnApplyTemplate 按名认件、自挂日历弹出）。
-             文本层：WPF DatePicker 只有 Short/Long 两档格式（无 WinForms 的
-             CustomFormat），要恒定 "yyyy-MM-dd" 就在模板里盖一层格式化 TextBlock
-             （PART_TextBox 藏起不接键盘——本窗时间筛选是纯点选口径，无手输）。
-             ★V0.0.102 血泪：弹出 Popup 的模板件名是 PART_Popup（内容留空——
-             DatePicker 自塞日历），不是 PART_Calendar！命名成 PART_Calendar 的
-             Popup 找不到，_popUp 恒 null，IsDropDownOpen=true 也无处弹出——
-             点哪儿都"没反应"（离屏探针实测：默认模板 _popUp 非 null 能弹，
-             命名 PART_Calendar 的 Popup 反射 _popUp=null 恒不弹）。 -->
-        <Style x:Key="BareDatePicker" TargetType="{x:Type DatePicker}">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Foreground" Value="{DynamicResource Brush.Fresh.FgMid}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type DatePicker}">
-                        <!-- 根铺 Transparent 接住整框命中；鼠标按下/抬起都挂 Preview（隧道）
-                             事件——本框是"整框一个点击目标"：图标钮也设
-                             IsHitTestVisible=False（纯装饰，点击穿透到根），文字/空白/
-                             图标任意位置效果完全一致。
-                             ★为什么在 MouseUp 打开而不是 MouseDown（V0.0.105 用户实测
-                             的真正根因）：DatePicker 的日历弹层是 StaysOpen=False，
-                             在 MouseDown 里置 IsDropDownOpen=true 后，本次点击的
-                             MouseUp 会被弹层当成"框外抬起"、立刻把日历收掉（日志实测
-                             Opened→214ms 后 Closed，肉眼看就是"点了没反应"）。
-                             MouseUp 时打开=本次点击已结束，与原生图标钮的 Click 打开
-                             同序，日历能留住。 -->
-                        <Grid x:Name="PART_Root" Background="Transparent"
-                              PreviewMouseLeftButtonDown="OnDatePickerShellPreviewMouseDown"
-                              PreviewMouseLeftButtonUp="OnDatePickerShellPreviewMouseUp">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <!-- 文本层与隐藏的 PART_TextBox 同列（列 0）；日历钮独占
-                                 列 1——不分列时 Button 默认 Stretch 铺满整格，Path
-                                 居中渲染会叠在文字上（探针 3x 放大实测） -->
-                            <DatePickerTextBox x:Name="PART_TextBox" Grid.Column="0" Visibility="Hidden"
-                                               Background="Transparent" BorderThickness="0"/>
-                            <TextBlock Grid.Column="0" Margin="8,0,2,0" VerticalAlignment="Center"
-                                       IsHitTestVisible="False"
-                                       Foreground="{DynamicResource Brush.Fresh.FgMid}"
-                                       Text="{Binding SelectedDate, RelativeSource={RelativeSource TemplatedParent},
-                                              FallbackValue=选择日期, TargetNullValue=选择日期,
-                                              StringFormat=yyyy-MM-dd}"/>
-                            <!-- 图标钮保留（DatePicker 模板契约要它，自挂 Click），但
-                                 不吃命中：整框点击由根统一处理，避免"点图标是 toggle、
-                                 点文字是另一套"两套手感 -->
-                            <Button x:Name="PART_Button" Grid.Column="1" Focusable="False"
-                                    IsHitTestVisible="False" Margin="0,0,7,0">
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border Background="Transparent">
-                                            <!-- 日历图标（galaxy 线性风格，Stroke 跟 Fresh 键板） -->
-                                            <Path Data="{StaticResource Geo.Calendar}"
-                                                  Width="13" Height="13" Stretch="Uniform"
-                                                  Stroke="{DynamicResource Brush.Fresh.FgMid}" StrokeThickness="1.6"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                  StrokeLineJoin="Round" Opacity="0.8"/>
-                                        </Border>
-                                    </ControlTemplate>
-                                </Button.Template>
-                            </Button>
-                            <!-- 弹出层：名字必须叫 PART_Popup（DatePicker.OnApplyTemplate
-                                 按此名认件并把自己的 Calendar 塞进 Child）——内容
-                                 留空，摆外框底板或 Calendar 件都会被 DatePicker 塞
-                                 日历时覆盖掉（离屏探针实测）。 -->
-                            <Popup x:Name="PART_Popup" Grid.Column="1" Placement="Bottom"
-                                   AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade"/>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <!-- 无边框时刻段（FreshCombo 的模板削壳版：透明 Bd/无边框——外壳观感由
-             FieldShell 统一给，这里只留选中项展示 + 箭头 + 弹层） -->
-        <Style x:Key="FreshComboBare" TargetType="ComboBox">
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Foreground" Value="{DynamicResource Brush.Fresh.FgMid}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBox">
-                        <Grid>
-                            <ContentPresenter x:Name="Selected" Margin="4,0" VerticalAlignment="Center"
-                                              Content="{TemplateBinding SelectionBoxItem}"
-                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                              TextElement.Foreground="{DynamicResource Brush.Fresh.FgMid}"
-                                              IsHitTestVisible="False"/>
-                            <ToggleButton Background="Transparent" BorderThickness="0"
-                                          Focusable="False" ClickMode="Press"
-                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border Background="Transparent"/>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <Path Data="M 0 0 L 4 4 L 8 0 Z" Fill="{DynamicResource Brush.Fresh.FgMid}"
-                                  HorizontalAlignment="Right" Margin="0,0,5,0" VerticalAlignment="Center"
-                                  IsHitTestVisible="False"/>
-                            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True"
-                                   IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="Fade"
-                                   Focusable="False">
-                                <Border Background="{DynamicResource Brush.Fresh.CardBg}"
-                                        BorderBrush="{DynamicResource Brush.Fresh.Border}" BorderThickness="1"
-                                        CornerRadius="4" Padding="2" Margin="0,2,0,0"
-                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="220">
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
-                                    </ScrollViewer>
-                                </Border>
-                            </Popup>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+        <!-- ============ 时间筛选：kaleidoscope 日期时间选择器（V0.0.116） ============
+             起始/结束两个筛选框统一改用库控件 KxDateTimePicker（日历 + 真实时钟表盘：
+             点整个输入框弹出卡片，选日期/拖表盘即时写回 Value，Esc/点外部收起）。
+             库控件零主题键、11 个颜色全走依赖属性——本 Style 把它们统一绑到本项目
+             Fresh 主题键板（双主题同名异值，换肤自动跟随，卡片/表盘一起换色）。
+             ★宽高为什么不写在本 Style 里：库控件构造函数里已给 Width=190/MinHeight=40
+             （本地值优先级高于 Style Setter）——要覆盖必须在控件标签上直接赋本地值：
+               · 宽 170 沿用本窗原日期框定标（1240 窗宽下筛选行两框总宽与旧版一致，
+                 不会把行尾"重置"钮挤出可视区；170 装 "yyyy/MM/dd HH:mm" 绰绰有余）；
+               · 高 32 + MinHeight 32 对齐筛选行其它 32 高输入框（不覆 MinHeight 会被
+                 库构造默认 40 夹回 40，整行被撑高 8px）。 -->
+        <Style x:Key="TraceDateTimePicker" TargetType="ui:KxDateTimePicker">
+            <Setter Property="AccentBrush" Value="{DynamicResource Brush.Fresh.Accent}"/>
+            <Setter Property="ForeBrush" Value="{DynamicResource Brush.Fresh.FgMid}"/>
+            <Setter Property="MutedBrush" Value="{DynamicResource Brush.Fresh.FgDim}"/>
+            <Setter Property="InputBackgroundBrush" Value="{DynamicResource Brush.Fresh.InputBg}"/>
+            <Setter Property="InputBorderBrush" Value="{DynamicResource Brush.Fresh.Border}"/>
+            <Setter Property="PanelBrush" Value="{DynamicResource Brush.Fresh.CardBg}"/>
+            <Setter Property="CardBorderBrush" Value="{DynamicResource Brush.Fresh.Border}"/>
+            <Setter Property="ButtonSecondaryBackgroundBrush" Value="{DynamicResource Brush.Fresh.ButtonBg}"/>
+            <Setter Property="DialFaceBrush" Value="{DynamicResource Brush.Fresh.CardBg}"/>
+            <Setter Property="DialFaceEdgeBrush" Value="{DynamicResource Brush.Fresh.Border}"/>
+            <Setter Property="DialTrackBrush" Value="{DynamicResource Brush.Fresh.Border}"/>
         </Style>
         <!-- ============ 库位格子选择面板（V0.0.100） ============
              壳=ToggleButton（FreshCombo 观感：文字+箭头，点哪都开）；面板=Popup
@@ -242,8 +114,8 @@
       固化追溯报表（V0.0.97 新增）：
       - 布局参考 HJVision「视觉数据报表」：筛选行 → 统计卡行 → 表格 → 底栏
         分页/导出；配色走本项目主题键板（双主题同名），不照抄硬编码色；
-      - 筛选行（V0.0.100 重做）：时间=一侧一个 "yyyy-MM-dd HH:mm" 整框
-        （HJVision mFormMesRecord 同口径——日期点日历、时刻下拉点选）；库位=
+      - 筛选行（V0.0.100 重做；V0.0.116 时间框换库控件）：时间=一侧一个
+        KxDateTimePicker（点框弹日历+时钟表盘，选日期/拖表盘即时生效）；库位=
         按固化架分组铺格子的面板（与主窗仓位卡排布一一对应，点格子选）；
       - 两个视图页签（Radio 互斥）：产品明细（一个 SN 一行流水）/ 库位汇总
         （一个库位一行，来自 SQLite 视图 slot_trace_summary）；
@@ -323,9 +195,10 @@
 
                     <!-- ① 筛选行（标签统一固定宽 44 右对齐——同宽标签让每组
                          "标签+控件"的起点一致，栏面不因标签字数不同而参差）。
-                         时间=单框合并（HJVision 口径：一侧一个整框，日期点日历、
-                         时刻下拉点选）；库位=格子面板（按固化架分组铺格子，与
-                         主窗仓位卡排布一一对应）——全部免键盘输入，防手输格式错。
+                         时间=单框合并（kaleidoscope KxDateTimePicker：点框弹日历+
+                         时钟表盘，日期与时分即时写回；两框本地宽 170 高 32 对齐本行）；
+                         库位=格子面板（按固化架分组铺格子，与主窗仓位卡排布一一对应）
+                         ——全部免键盘输入，防手输格式错。
                          整行合计约 1170px，窗 MinWidth 与默认宽对齐（1240）——
                          再窄行尾"重置"钮会被裁出可视区。 -->
                     <Grid Grid.Row="0">
@@ -343,45 +216,24 @@
                         <TextBlock Text="起始" Width="44" TextAlignment="Right"
                                    VerticalAlignment="Center" Margin="0,0,6,0"
                                    Foreground="{DynamicResource Brush.FgMid}"/>
-                        <Border Grid.Column="1" Style="{StaticResource FieldShell}" Width="170"
-                                ToolTip="按绑定时刻筛选的起始时间（点日历选日期、下拉选时刻）；留空=不限">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="62"/>
-                                </Grid.ColumnDefinitions>
-                                <DatePicker Style="{StaticResource BareDatePicker}"
-                                            SelectedDate="{Binding FromDate}"/>
-                                <Border Grid.Column="1" Width="1" Margin="0,5"
-                                        Background="{DynamicResource Brush.Fresh.Border}"/>
-                                <ComboBox Grid.Column="2" Style="{StaticResource FreshComboBare}"
-                                          ItemsSource="{Binding TimeOptions, FallbackValue={x:Null}}"
-                                          SelectedItem="{Binding FromTime}"
-                                          ToolTip="起始时刻（点选；缺省 00:00）"/>
-                            </Grid>
-                        </Border>
+                        <!-- 本地宽高覆盖库构造预置 190×40（见资源区 TraceDateTimePicker 注释） -->
+                        <ui:KxDateTimePicker Grid.Column="1"
+                                             Style="{StaticResource TraceDateTimePicker}"
+                                             Width="170" Height="32" MinHeight="32"
+                                             Value="{Binding FromDateTime, Mode=TwoWay}"
+                                             PlaceholderText="选择起始时间"
+                                             AutomationProperties.Name="起始时间"
+                                             ToolTip="按绑定时刻筛选的起始时间（点框弹日历+时钟，选日期与时分；空=不限）"/>
                         <TextBlock Grid.Column="2" Text="结束" Width="44" TextAlignment="Right"
                                    VerticalAlignment="Center" Margin="16,0,6,0"
                                    Foreground="{DynamicResource Brush.FgMid}"/>
-                        <Border Grid.Column="3" Style="{StaticResource FieldShell}" Width="170"
-                                ToolTip="按绑定时刻筛选的结束时间（点日历选日期、下拉选时刻）；留空=不限">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="62"/>
-                                </Grid.ColumnDefinitions>
-                                <DatePicker Style="{StaticResource BareDatePicker}"
-                                            SelectedDate="{Binding ToDate}"/>
-                                <Border Grid.Column="1" Width="1" Margin="0,5"
-                                        Background="{DynamicResource Brush.Fresh.Border}"/>
-                                <ComboBox Grid.Column="2" Style="{StaticResource FreshComboBare}"
-                                          ItemsSource="{Binding TimeOptions, FallbackValue={x:Null}}"
-                                          SelectedItem="{Binding ToTime}"
-                                          ToolTip="结束时刻（点选；缺省 23:59=当天收尾）"/>
-                            </Grid>
-                        </Border>
+                        <ui:KxDateTimePicker Grid.Column="3"
+                                             Style="{StaticResource TraceDateTimePicker}"
+                                             Width="170" Height="32" MinHeight="32"
+                                             Value="{Binding ToDateTime, Mode=TwoWay}"
+                                             PlaceholderText="选择结束时间"
+                                             AutomationProperties.Name="结束时间"
+                                             ToolTip="按绑定时刻筛选的结束时间（点框弹日历+时钟，选日期与时分，含所选整分钟；空=不限）"/>
                         <TextBlock Grid.Column="4" Text="库位" Width="44" TextAlignment="Right"
                                    VerticalAlignment="Center" Margin="16,0,6,0"
                                    Foreground="{DynamicResource Brush.FgMid}"/>
@@ -454,7 +306,7 @@
                                        Foreground="{DynamicResource Brush.FgMid}"/>
                             <TextBox Style="{StaticResource FreshInput}" Width="140"
                                      Text="{Binding SnText, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="产品 SN 关键字（包含匹配）；留空=不限"/>
+                                     ToolTip="产品 SN 关键字（任意片段模糊匹配，%/_ 按字面量）；留空=不限"/>
                             <TextBlock Text="结果" Width="44" TextAlignment="Right"
                                        VerticalAlignment="Center" Margin="16,0,6,0"
                                        Foreground="{DynamicResource Brush.FgMid}"/>

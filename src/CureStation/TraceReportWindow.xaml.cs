@@ -4,24 +4,17 @@
 //   业务零代码。窗为普通模态（ShowDialog）：报表是"看一眼就走"的功能，
 //   与报警确认那种"必须现场处理的常驻弹窗"不同，不用单例常驻。
 //   导出 CSV 的保存对话框由宿主（DialogService）在 UI 线程弹——VM 不碰 UI。
+//   V0.0.116 时间筛选换 kaleidoscope KxDateTimePicker 后，整框点击/弹出
+//   全部由库控件自管（点击框内任意位置弹卡片），View 侧不再有日期补丁代码。
 // =========================================================================
 
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
 using CureStation.ViewModels;
 
 namespace CureStation;
 
 public partial class TraceReportWindow : Window
 {
-    /// <summary>
-    /// 日期框按下时记录"本次点击落在哪个日期框"（V0.0.105 整框统一点击重做）。
-    /// 日历已打开时点框内属于"点外部关闭"（StaysOpen=False 由弹层自己收），
-    /// 不记——否则抬起会被误判成一次新的打开。
-    /// </summary>
-    private DatePicker? _pressPicker;
-
     public TraceReportWindow()
     {
         InitializeComponent();
@@ -50,38 +43,5 @@ public partial class TraceReportWindow : Window
     private void OnLocationPicked(object sender, RoutedEventArgs e)
     {
         LocToggle.IsChecked = false;
-    }
-
-    /// <summary>
-    /// 日期整框"点哪儿都弹日历"——按下阶段只做资格登记，真正打开在抬起
-    /// （见 <see cref="OnDatePickerShellPreviewMouseUp"/>）。
-    /// 判据三件：命中在日期框内（鼠标在控件上）、日历当前未打开、按下与抬起
-    /// 是同一个日期框（防止按下 A 框、拖到 B 框松开时 B 框被误开）。
-    /// </summary>
-    private void OnDatePickerShellPreviewMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        var dp = (sender as FrameworkElement)?.TemplatedParent as DatePicker;
-        _pressPicker = dp != null && !dp.IsDropDownOpen && dp.IsMouseOver ? dp : null;
-    }
-
-    /// <summary>
-    /// 抬起时打开日历（★必须是 MouseUp，不能用 MouseDown——V0.0.105 用户实测
-    /// 的根因）：DatePicker 的弹出层是 StaysOpen=False，在 MouseDown 里置
-    /// IsDropDownOpen=true 后，紧接着的本次 MouseUp 会被弹层判定为"框外抬起"
-    /// 而立即关闭（临时日志实测：Popup.Opened → 214ms 后 Popup.Closed，肉眼
-    /// 就是"点了没反应"）。抬起时打开=本次点击已结束，与原生图标钮的 Click
-    /// 打开同序，日历才留得住。
-    /// 鼠标按下后拖出框外再松开（IsMouseOver=false）视为取消，不打开。
-    /// </summary>
-    private void OnDatePickerShellPreviewMouseUp(object sender, MouseButtonEventArgs e)
-    {
-        var dp = (sender as FrameworkElement)?.TemplatedParent as DatePicker;
-        bool pressedWithin = dp != null && ReferenceEquals(dp, _pressPicker);
-        _pressPicker = null;
-        if (dp != null && pressedWithin && dp.IsMouseOver && !dp.IsDropDownOpen)
-        {
-            dp.IsDropDownOpen = true;
-            e.Handled = true;
-        }
     }
 }

@@ -2,6 +2,51 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.116（2026-12-22，追溯报表时间筛选换 kaleidoscope `KxDateTimePicker` + SN 模糊查询四路同源）
+
+- **子模块升级**：`extern/kaleidoscope` 由 `359a43b`（V1.6.1）fast-forward 到
+  `1250059`（V2.10.9，前进 31 个提交），引入新版 WPF 日期时间选择控件
+  `KxDateTimePicker`（日历 + 真实双针时钟卡片）；宿主引用路径不变
+  （`Kaleidoscope.UI\WPF\bin\$(Configuration)\net8.0-windows\`）。
+- **追溯报表窗（程序①）时间筛选重做**：
+  - 起始/结束两个筛选框由「原生 DatePicker 裸模板 + 框内 30 分钟时刻下拉 +
+    View 层整框点击转发」整体替换为 kaleidoscope `KxDateTimePicker`——点整个
+    输入框弹出卡片，点日期/拖时针分针即时写回 `Value`，底栏"今天/现在"两键，
+    点外部/Esc 收起；View 不再承担任何日期交互代码。
+  - 样式 `TraceDateTimePicker` 把控件 11 个颜色依赖属性统一绑到本项目
+    `Brush.Fresh.*` 双主题键板（换肤自动跟随）；宽高在控件标签上写本地值
+    `Width=170 Height=32 MinHeight=32`（库构造预置 190/40 是本地值，Style
+    Setter 盖不掉；不覆 MinHeight 会撑高筛选行 8px）。
+  - VM 时间模型收敛为 `DateTime? FromDateTime`/`ToDateTime` 直接双向绑定
+    `KxDateTimePicker.Value`；`FormatBoundary` 起始端补 `:00`、结束端补 `:59`
+    （结束端包含所选整分钟最后 59 秒，同一分钟作起止不算写反）。
+  - 起始晚于结束守门抽成 `IsRangeReversed(filter)`，查询 `QueryAsync` 与导出
+    `ExportCsv` 共用（导出起止写反时同样只提示、不弹保存框）。
+  - 旧 `FieldShell`/`BareDatePicker`/`FreshComboBare` 样式、View 层
+    `OnDatePickerShellPreviewMouseDown/Up` 补丁、`App.xaml` 与
+    `DocShot/Cure.App.Resources.xaml` 的 `Geo.Calendar` 图标几何全部删除。
+- **SN 模糊查询补全 + 通配符转义（Core 共享）**：
+  - `SlotProductTraceStore.BuildWhere`：SN 由前缀模糊升级为**任意片段模糊**
+    （`LIKE '%关键字%'`），库位码维持前缀模糊；两者统一 `ESCAPE '\'`，
+    用户输入先经 `EscapeLike`（先转 `\` 再转 `%`/`_`），`%`/`_`/`\` 按字面量
+    匹配——输入 `SN_1` 不会把 `SN-1` 当通配符带出来。
+  - `BuildSummaryWhere`：汇总视图补上 SN 与结束原因筛选——同一件产品要同时
+    满足两项条件，故收进同一个 `EXISTS (SELECT 1 FROM slot_product_trace t
+    WHERE t.rack=s.rack AND t.level=s.level AND t.location_code=s.location_code
+    ...)` 筛库位（拆成两个独立 EXISTS 会各命中一件拼出假结果）；汇总行数字
+    仍是该库位全量聚合。`QuerySummary`/`CountSummary` 的 FROM 别名统一为 `s`。
+  - 明细/统计/导出（`BuildWhere`）与汇总（`BuildSummaryWhere`）四路同源，
+    翻页条数与表格行一致。
+- **测试**：`SlotProductTraceStoreTests` 新增 6 例（SN 前缀/中缀/后缀模糊、
+  `%`/`_`/`\` 字面量、库位码字面量、汇总 SN 筛选/结束原因/同件 AND 组合）；
+  `TraceReportViewModelTests` 改写并扩到 11 例（整分钟边界、SN 模糊+通配符、
+  重置清空、导出时间守门、汇总页 SN 筛选）。
+- **文档与截图**：README、三份固化程控手册、AGENTS 同步；`run_docshot.ps1`
+  全量重拍 ALL PASS（`cs-trace-report.png` 目检：两日期框 170×32 与筛选行
+  其它输入框对齐、行尾"重置"钮未被挤出）。
+- **验证**：`tools\build.ps1`（Debug）：子模块 Kaleidoscope / Kaleidoscope.UI
+  重建成功，主方案 0 警告 0 错误，全量测试 **680/680 全绿**。
+
 ## V0.0.115（2026-12-10，整线过账初版：配置驱动的通用组包引擎 + API0033 补全 21 字段 + 固化站板级 DMC）
 
 - **背景**：客户 12/10 工艺表 K 列把整线 43 个上报数据项逐项定到 6 个接口，且

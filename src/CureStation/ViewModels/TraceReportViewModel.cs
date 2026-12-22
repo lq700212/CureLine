@@ -10,9 +10,13 @@
 //   ① 查库一律后台线程（UI 线程禁 DB IO——铁律 2），结果封送回 UI 线程填表；
 //   ② 统计卡与表格用**同一次查询**的口径（否则两处数字对不上，现场会不信）；
 //   ③ 导出导的是**当前筛选下的全部记录**（不分页）——现场导出就是为了给
-//      质量部看全量，导半页会被追着问"另一半呢"。
+//      质量部看全量，导半页会被追着问"另一半呢"；
+//   ④ 筛选边界全路径同一口径：明细/统计/导出走 SlotProductTraceStore.BuildWhere，
+//      汇总走 BuildSummaryWhere——SN 模糊条件修一处两边同步改。
 // 怎么改：加筛选维度 = 加一个 VM 属性 + BuildFilter 里加一行 + 表格加一列；
 //   新统计卡 = 加一个统计属性 + Stats 里加一行 + XAML 加一张卡。
+// 时间筛选（KxDateTimePicker，V0.0.116 起）：直接绑定 DateTime?（分钟精度），
+//   起始端拼 00 秒、结束端拼 59 秒（覆盖所选整分钟）——详见 FormatBoundary。
 // =========================================================================
 
 using System.Collections.ObjectModel;
@@ -105,62 +109,29 @@ public sealed class TraceReportViewModel : ViewModelBase
 
     // ---------------- 筛选条件 ----------------
 
-    /// <summary>起始缺省时刻（当天 00:00）。</summary>
-    public const string StartDefaultTime = "00:00";
-
-    /// <summary>结束缺省时刻（23:59=当天收尾——下拉里单列此项，选 23:30
-    /// 会丢掉最后半小时的记录）。</summary>
-    public const string EndDefaultTime = "23:59";
-
     /// <summary>库位下拉的"不限"项（首项恒为此值）。</summary>
     public const string LocationAll = "全部";
 
+    private DateTime? _fromDateTime;
     /// <summary>
-    /// 时刻下拉选项（30 分钟步进 + 23:59 收尾）。静态列表只建一次，
-    /// 起止两个下拉共用同一份。
+    /// 绑定时刻起（日期+时分；null=不限）。直接绑定 KxDateTimePicker.Value：
+    /// 控件点选日期/拖表盘即时写回（秒恒为 0），拼筛选条件时见 FormatBoundary。
     /// </summary>
-    public IReadOnlyList<string> TimeOptions { get; } = BuildTimeOptions();
-
-    private static List<string> BuildTimeOptions()
+    public DateTime? FromDateTime
     {
-        var list = new List<string>(49);
-        for (int h = 0; h < 24; h++)
-        for (int m = 0; m <= 30; m += 30)
-            list.Add($"{h:00}:{m:00}");
-        list.Add(EndDefaultTime);   // 23:59 收尾（当天最后一分钟的记录也能筛到）
-        return list;
+        get => _fromDateTime;
+        set => Set(ref _fromDateTime, value);
     }
 
-    private DateTime? _fromDate;
-    /// <summary>绑定时刻起（日期；空=不限）——DatePicker 点选。</summary>
-    public DateTime? FromDate
+    private DateTime? _toDateTime;
+    /// <summary>
+    /// 绑定时刻止（日期+时分；null=不限）。结束端拼条件时补齐到所选分钟第 59 秒
+    /// （见 FormatBoundary）——选 14:30 包含 14:30:01~14:30:59 全部记录。
+    /// </summary>
+    public DateTime? ToDateTime
     {
-        get => _fromDate;
-        set => Set(ref _fromDate, value);
-    }
-
-    private DateTime? _toDate;
-    /// <summary>绑定时刻止（日期；空=不限）——DatePicker 点选。</summary>
-    public DateTime? ToDate
-    {
-        get => _toDate;
-        set => Set(ref _toDate, value);
-    }
-
-    private string _fromTime = StartDefaultTime;
-    /// <summary>起始时刻（HH:mm 下拉点选；缺省 00:00）。</summary>
-    public string FromTime
-    {
-        get => _fromTime;
-        set => Set(ref _fromTime, value);
-    }
-
-    private string _toTime = EndDefaultTime;
-    /// <summary>结束时刻（HH:mm 下拉点选；缺省 23:59）。</summary>
-    public string ToTime
-    {
-        get => _toTime;
-        set => Set(ref _toTime, value);
+        get => _toDateTime;
+        set => Set(ref _toDateTime, value);
     }
 
     private string _locationText = LocationAll;
@@ -187,7 +158,11 @@ public sealed class TraceReportViewModel : ViewModelBase
     public RelayCommand SelectLocationCommand { get; }
 
     private string _snText = "";
-    /// <summary>产品 SN 关键字（模糊包含；空=不限）。</summary>
+    /// <summary>
+    /// 产品 SN 关键字（模糊包含，前后/中间任意片段命中；空/纯空白=不限）。
+    /// 匹配口径在 SlotProductTraceStore：LIKE '%关键字%' + ESCAPE '\'——
+    /// %/_/\ 按字面量处理（不当通配符），明细/统计/导出/汇总四路同源。
+    /// </summary>
     public string SnText
     {
         get => _snText;
@@ -363,8 +338,7 @@ public sealed class TraceReportViewModel : ViewModelBase
         var filter = BuildFilter();
         // 时间口径守门：起始晚于结束=条件写反（硬查只会得到空表，现场会误以为
         // "没数据"）。From/To 是固定格式的完整时间串，字典序=时间序。
-        if (filter.From != null && filter.To != null &&
-            string.CompareOrdinal(filter.From, filter.To) > 0)
+        if (IsRangeReversed(filter))
         {
             StatusText = "起始时间晚于结束时间，请检查筛选条件";
             return;
@@ -423,26 +397,27 @@ public sealed class TraceReportViewModel : ViewModelBase
         });
     }
 
-    /// <summary>重置筛选条件并重查（日期清空、时刻回缺省、库位回"全部"）。</summary>
+    /// <summary>重置筛选条件并重查（起始/结束时间清空=不限、库位回"全部"、SN/原因清空）。</summary>
     public void ResetFilters()
     {
-        FromDate = null;
-        ToDate = null;
-        FromTime = StartDefaultTime;
-        ToTime = EndDefaultTime;
+        FromDateTime = null;
+        ToDateTime = null;
         LocationText = LocationAll;
         SnText = "";
         ReasonText = "全部";
         QueryAsync(resetPage: true);
     }
 
-    /// <summary>VM 属性 → Core 筛选对象（日期+时刻合成完整时间点；日期空=不限）。</summary>
+    /// <summary>
+    /// VM 属性 → Core 筛选对象（日期时间转固定格式时间串；空=不限）。
+    /// 时间精度只到分钟（KxDateTimePicker 秒恒 0），拼串口径见 FormatBoundary。
+    /// </summary>
     private SlotTraceFilter BuildFilter()
     {
         return new SlotTraceFilter
         {
-            From = CombineTime(FromDate, FromTime, StartDefaultTime),
-            To = CombineTime(ToDate, ToTime, EndDefaultTime),
+            From = FormatBoundary(FromDateTime, endOfMinute: false),
+            To = FormatBoundary(ToDateTime, endOfMinute: true),
             LocationCode = string.IsNullOrWhiteSpace(LocationText) || LocationText == LocationAll
                 ? null : LocationText.Trim(),
             ProductSn = string.IsNullOrWhiteSpace(SnText) ? null : SnText.Trim(),
@@ -452,26 +427,29 @@ public sealed class TraceReportViewModel : ViewModelBase
         };
     }
 
-    /// <summary>日期+时刻 → 库里的时间字符串（yyyy-MM-dd HH:mm:ss）；日期空=不限。</summary>
-    private static string? CombineTime(DateTime? date, string? timeText, string fallbackTime)
-    {
-        if (date == null)
-            return null;
-        return new DateTime(date.Value.Year, date.Value.Month, date.Value.Day)
-            .AddMinutes(ParseMinutes(timeText, fallbackTime))
-            .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-    }
+    /// <summary>
+    /// 起始晚于结束的守门判据（查询与导出共用；固定格式串字典序=时间序）。
+    /// 结束端已补到 :59，同一分钟内 From &lt;= To 不误报；From 分晚于 To 分必判反。
+    /// </summary>
+    private static bool IsRangeReversed(SlotTraceFilter filter) =>
+        filter.From != null && filter.To != null &&
+        string.CompareOrdinal(filter.From, filter.To) > 0;
 
-    /// <summary>"HH:mm" → 当日分钟数（解析失败回缺省——下拉只产合法文本，
-    /// 兜底只为坏数据不崩；缺省时刻是常量恒可解析）。</summary>
-    private static int ParseMinutes(string? text, string fallbackTime)
+    /// <summary>
+    /// 日期时间 → 库里的时间字符串（yyyy-MM-dd HH:mm:ss）；null=不限。
+    /// <para>【秒口径：起始含整分钟首秒、结束含整分钟末秒】选择器精度到分钟
+    /// （秒恒 0）。起始端固定补 :00（bound_at &gt;= "HH:mm:00" 包含该分钟全部记录）；
+    /// 结束端固定补 :59（bound_at &lt;= "HH:mm:59" 覆盖到该分钟最后 1 秒）——
+    /// 若结束端也补 :00，选 23:59 会漏掉 23:59:01~59 绑定的记录（原实现漏网，
+    /// 本次一并封口并有用例锁定）。</para>
+    /// </summary>
+    private static string? FormatBoundary(DateTime? value, bool endOfMinute)
     {
-        string t = (text ?? "").Trim();
-        if (TimeSpan.TryParseExact(t, @"hh\:mm", CultureInfo.InvariantCulture, out var span)
-            && span >= TimeSpan.Zero && span < TimeSpan.FromDays(1))
-            return (int)span.TotalMinutes;
-        TimeSpan.TryParseExact(fallbackTime, @"hh\:mm", CultureInfo.InvariantCulture, out var fb);
-        return (int)fb.TotalMinutes;
+        if (value == null)
+            return null;
+        var v = value.Value;
+        return new DateTime(v.Year, v.Month, v.Day, v.Hour, v.Minute, endOfMinute ? 59 : 0)
+            .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
     }
 
     // ---------------- 导出 ----------------
@@ -489,6 +467,12 @@ public sealed class TraceReportViewModel : ViewModelBase
             return;
         }
         var filter = BuildFilter();
+        // 导出与查询同一道时间守门：起止反了不导空文件误导质量部（口径一致）。
+        if (IsRangeReversed(filter))
+        {
+            StatusText = "起始时间晚于结束时间，请检查筛选条件";
+            return;
+        }
         string? path = _askSavePath();
         if (string.IsNullOrWhiteSpace(path))
             return;
