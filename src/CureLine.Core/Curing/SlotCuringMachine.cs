@@ -904,6 +904,35 @@ public sealed class SlotCuringMachine : IDisposable
     }
 
     /// <summary>
+    /// 查该库位**本轮**已固化秒数（V0.0.117；追溯库记"中途取出/离架"的取出前
+    /// 时长用）：Curing=开计时至今；Done=本轮锁定时长（TotalMinutes×60）；
+    /// Terminated=开计时→终止时刻；WaitingGate/Idle=0（没开计时）。
+    /// 不含续接前段（追溯库写库时再加 prior_cured_minutes×60 得累计）。
+    /// 与 TrayLeft 事件同一算式（CuredSecondsOf 收口，口径不分叉）。
+    /// 线程：任意线程可调（锁内纯读，不写灯、不做网络 IO）。
+    /// </summary>
+    public int GetCuredSeconds(int rack, int level)
+    {
+        lock (_sync)
+        {
+            return _slots.TryGetValue((rack, level), out var rt) ? CuredSecondsOf(rt) : 0;
+        }
+    }
+
+    /// <summary>本轮已固化秒数（锁内调；相位口径见 GetCuredSeconds）。</summary>
+    private int CuredSecondsOf(SlotRuntime rt) => rt.Phase switch
+    {
+        SlotPhase.Done => rt.TotalMinutes * 60,
+        SlotPhase.Curing when rt.StartedAt is { } start =>
+            Math.Max(0, (int)(_clock() - start).TotalSeconds),
+        // 【报警终止 V0.0.97】终止时刻 − 开计时时刻 = 实际已固化时长
+        // （不够计划时长=提前取走，追溯库据此判"固化不足"）。
+        SlotPhase.Terminated when rt.StartedAt is { } s2 =>
+            Math.Max(0, (int)((rt.TerminatedAt ?? _clock()) - s2).TotalSeconds),
+        _ => 0, // WaitingGate：没开计时
+    };
+
+    /// <summary>
     /// 当前正在光栅报警的仓位清单（升序：层内架号顺序），供宿主"报警复位"
     /// 窗列清单（人工复位模式）——与 SetGrillAlarm 记账同源（AlarmGrill 态），
     /// 弹窗清单必能复位成功（不混入灯色反推的"红灯亮"非状态机报警）。
@@ -1031,17 +1060,7 @@ public sealed class SlotCuringMachine : IDisposable
             return;
         // 过账出站参数先快照（状态清零前）：离开相位 + 已固化秒数
         SlotPhase leavePhase = rt.Phase;
-        int curedSeconds = leavePhase switch
-        {
-            SlotPhase.Done => rt.TotalMinutes * 60,
-            SlotPhase.Curing when rt.StartedAt is { } start =>
-                Math.Max(0, (int)(_clock() - start).TotalSeconds),
-            // 【报警终止 V0.0.97】终止时刻 − 开计时时刻 = 实际已固化时长
-            // （不够计划时长=提前取走，追溯库据此判"固化不足"）。
-            SlotPhase.Terminated when rt.StartedAt is { } s2 =>
-                Math.Max(0, (int)((rt.TerminatedAt ?? _clock()) - s2).TotalSeconds),
-            _ => 0, // WaitingGate：没开计时
-        };
+        int curedSeconds = CuredSecondsOf(rt);
         string note = leavePhase switch
         {
             SlotPhase.Curing => "计时中取件，计时作废",

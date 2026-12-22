@@ -1623,8 +1623,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     {
                         try
                         {
+                            // V0.0.117：直接传秒（状态机 TrayLeft 的 sec 已精确到秒；旧版
+                            // 先 sec/60 向下取整，取出前只固化几十秒就被记成 0 分钟）
                             if (reason != SlotTraceEndReason.None)
-                                _trace.MarkLeft(rack, level, at, sec / 60, reason,
+                                _trace.MarkLeft(rack, level, at, sec, reason,
                                     note: phase == SlotPhase.WaitingGate ? "未开计时托盘离架" : null);
                         }
                         catch (Exception ex) { LocalLogService.Write($"追溯库写入失败（{ex.Message}）"); }
@@ -1742,27 +1744,25 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         IReadOnlyList<string> outSns, bool terminate)
     {
         var at = DateTimeOffset.Now;
-        // 已固化分钟数（Total-Remain）：取出的产品固化不足多少分钟，是追溯
-        // 最关键的数（状态机锁内读，UI 线程调无碍）。
-        int curedMinutes = 0;
-        var st = _machine?.GetStatus(rack, level);
-        if (st != null)
-            curedMinutes = Math.Max(0, st.TotalMinutes - st.RemainMinutes);
+        // 取出前已固化的**秒数**（本轮；追溯库写库时再加续接前段，V0.0.117）：
+        // 状态机按相位精确取（Curing=开计时至今 / Done=本轮锁定时长 / Terminated=终止时刻）。
+        // 旧口径用 Total-Remain 向上取整到分钟且非 Curing 相位会算出整段计划——改读数。
+        int curedSeconds = _machine?.GetCuredSeconds(rack, level) ?? 0;
 
         Task.Run(() =>
         {
             try
             {
-                // ① 逐件写"中途取出"（该 SN 固化不足，时长=当时已固化分钟数）
+                // ① 逐件写"中途取出"（该 SN 固化不足，时长=取出前已固化秒数）
                 foreach (var sn in outSns)
                 {
-                    _trace.MarkTakenOut(rack, level, sn, at, curedMinutes, alarmFlag: true,
+                    _trace.MarkTakenOut(rack, level, sn, at, curedSeconds, alarmFlag: true,
                         note: "报警确认取出（补扫）");
                 }
                 // ② 终止计时分支：整个库位的产品停表（实际已固化时长入库）
-                if (terminate && _machine?.TerminateCuring(rack, level, out int curedSeconds) == true)
+                if (terminate && _machine?.TerminateCuring(rack, level, out int termSeconds) == true)
                 {
-                    _trace.MarkLeft(rack, level, at, curedSeconds / 60,
+                    _trace.MarkLeft(rack, level, at, termSeconds,
                         SlotTraceEndReason.AlarmStopped, alarmFlag: true,
                         note: "报警确认后终止计时");
                 }
@@ -1777,7 +1777,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         if (outSns.Count > 0)
             LocalLogService.Write(
                 $"库位 {location} 报警确认取出 {outSns.Count} 件产品" +
-                $"（当时已固化 {curedMinutes} 分钟），已入追溯库");
+                $"（取出前已固化 {SlotTraceDuration.Format(curedSeconds)}），已入追溯库");
         if (!terminate)
             LocalLogService.Write($"库位 {location} 未取出的产品继续固化计时");
     }

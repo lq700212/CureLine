@@ -375,8 +375,8 @@ public static class Program
             traceStore.AddBound(1, 1, "SN-2026-000124", seedNow.AddHours(-3));
             traceStore.AddBound(3, 2, "SN-2026-000201", seedNow.AddHours(-2));
             traceStore.MarkCuringStarted(1, 1, seedNow.AddHours(-3), 120);
-            traceStore.MarkLeft(1, 1, seedNow.AddHours(-1), 120, SlotTraceEndReason.Released);
-            traceStore.MarkTakenOut(3, 2, "SN-2026-000201", seedNow.AddMinutes(-30), 30);
+            traceStore.MarkLeft(1, 1, seedNow.AddHours(-1), 120 * 60, SlotTraceEndReason.Released);
+            traceStore.MarkTakenOut(3, 2, "SN-2026-000201", seedNow.AddMinutes(-30), 30 * 60);
 
             // 库位格子数据与主窗演示口径同源（10 架×3 层单架；行优先=先层后站，
             // 下拉面板铺出来与主页卡片网格同排布——V0.0.100）。

@@ -480,7 +480,9 @@ public sealed class TraceReportViewModel : ViewModelBase
         {
             var rows = _store.Query(filter, 0, 100000);
             var sb = new StringBuilder();
-            sb.AppendLine("绑定时刻,库位码,架,层,产品SN,上料确认,开计时,计划时长(分),离架时刻,实际固化(分),结束原因,报警,备注");
+            // 实际固化导分钟+秒两列（V0.0.117）：分钟列为 0 的短时中途取出，秒列仍能看出
+            // 取出前固化了多少（与界面"实际固化"展示口径互补，Excel 里可直接算总和）。
+            sb.AppendLine("绑定时刻,库位码,架,层,产品SN,上料确认,开计时,计划时长(分),离架时刻,实际固化(分),实际固化(秒),结束原因,报警,备注");
             foreach (var r in rows)
             {
                 sb.AppendLine(string.Join(",",
@@ -494,6 +496,7 @@ public sealed class TraceReportViewModel : ViewModelBase
                     r.PlannedMinutes.ToString(CultureInfo.InvariantCulture),
                     Csv(r.LeftAt),
                     r.CuredMinutes < 0 ? "" : r.CuredMinutes.ToString(CultureInfo.InvariantCulture),
+                    r.CuredSeconds < 0 ? "" : r.CuredSeconds.ToString(CultureInfo.InvariantCulture),
                     Csv(SlotTraceEndReasonText.ToText(r.EndReason)),
                     r.AlarmFlag ? "是" : "",
                     Csv(r.OperatorNote)));

@@ -2,6 +2,50 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.117（2026-12-22，追溯库固化时长升级秒口径：中途取出也能看到取出前已固化多久）
+
+- **需求/根因（用户现场反馈）**：现场从库位中途取出产品后，追溯报表"实际固化(分)"
+  显示 0（在架未开计时为 -1），客户以为没有记录取出前固化时长。核现场库
+  （`DataBase\CureLine.db3`）两条"中途取出"记录：A01 开计时 `23:29:36` → 离架
+  `23:30:01`（实际 25 秒）、A02 `11:55:47` → `11:55:48`（实际 1 秒）——旧版
+  `MarkLeft(sec/60)` 向下取整到分钟，不足 1 分钟一律记成 0；报警确认路径用
+  `TotalMinutes - RemainMinutes` 向上取整分钟且非 Curing 相位会算成整段计划，
+  两条路径口径也不一致。
+- **秒为事实源（`Core/Data/SlotProductTraceStore`）**：
+  - 表 `slot_product_trace` 增 `cured_seconds` 列（INTEGER，-1=未开计时）：
+    `MarkLeft`/`MarkTakenOut` 入参改**秒**，写库 = 本轮秒 +
+    `prior_cured_minutes×60`（累计口径）；`cured_minutes` 由同一式子整除换算
+    （续接基准/汇总的分钟口径保留）；`MarkTakenOut` 返回值改累计秒，待放回台账
+    `SlotTakeOutInfo.CuredMinutes` 按累计秒整除 60（向下取整=前段少算、本轮多
+    固化，宁多勿少）；`LoadTakeOutIndex` 从 `cured_seconds` 换算。
+  - `EnsureSchema` 老库自动升级：缺列 `ALTER TABLE ADD COLUMN` +
+    `BackfillCuredSeconds` 回填（中途取出且有开计时/离架时刻 → 按两时刻差秒数
+    + 前段分钟×60 还原，现场样本 A01=25 秒 / A02=1 秒；其余已结束行
+    `cured_minutes×60`；未开计时 -1）；视图 `slot_trace_summary` 增
+    `cured_seconds` 累计列（DROP+CREATE 重建）。
+  - 新增 `SlotTraceDuration.Format` 展示文本（`—` / `25秒` / `18分` /
+    `8小时` / `8小时30分`：**不足 1 分钟显示秒**、满 1 分钟按分钟向下取整
+    显示、小时档零分省略）；`SlotTraceRow.CuredText` /
+    `SlotTraceSummaryRow.CuredText` 计算属性。
+- **状态机（`SlotCuringMachine`）**：新增 `GetCuredSeconds(rack, level)`
+  （Curing=开计时至今 / Done=本轮锁定分钟×60 / Terminated=开计时→终止时刻 /
+  WaitingGate 与空位=0），与 `OnTrayLeft` 的 TrayLeft 事件共用 `CuredSecondsOf`
+  一处算式（口径不分叉）。
+- **宿主（程序① `MainViewModel`）**：`TrayLeft` 直接传秒给 `MarkLeft`；报警确认
+  改为 `GetCuredSeconds` 取取出前秒数写 `MarkTakenOut`，终止分支直接传
+  `TerminateCuring` 返回的秒；确认日志改"取出前已固化 {格式化文本}"（原"当时
+  已固化 X 分钟"）。
+- **追溯报表窗**：明细列"实际固化(分)"→"实际固化"绑 `CuredText`、汇总列
+  "累计固化(分)"→"累计固化"绑 `CuredText`（列宽 110）；导出 CSV 新增
+  "实际固化(秒)"列（保留分钟列，短时取出在 Excel 里也能看到精确秒数）。
+- **测试**：`SlotProductTraceStoreTests` 新增 5 例（25 秒中途取出、续接累计秒、
+  `MarkTakenOut` 返回秒与台账分钟向下取整、旧 schema 老库回填 25 秒/1 秒、
+  时长文本各档）、`SlotCuringMachineTests` 新增 2 例（`GetCuredSeconds` 相位
+  口径、WaitingGate=0），既有调用改秒参数；全量 **687/687 全绿**。
+- **验证**：对现场库副本执行迁移实测回填 A01=25 秒、A02=1 秒、B03 在架=-1；
+  `tools\DocShot\run_docshot.ps1` 全量重拍 ALL PASS（`cs-trace-report.png` 目检：
+  实际固化列显示"30分"/"2小时"，列宽正常无截断）。
+
 ## V0.0.116（2026-12-22，追溯报表时间筛选换 kaleidoscope `KxDateTimePicker` + SN 模糊查询四路同源）
 
 - **子模块升级**：`extern/kaleidoscope` 由 `359a43b`（V1.6.1）fast-forward 到

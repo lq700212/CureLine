@@ -15,6 +15,14 @@
 //   要统计（几个完成几个异常），JSON 每次全量重写且无法按条件查——SQLite
 //   天生干这个，且本项目已有 SqliteHelper 唯一出入口（不引第二个 DB 依赖）。
 //
+// 时长口径（V0.0.117，用户现场反馈）：
+//   "中途取出了产品，追溯里实际固化显示 0（像没记录）"——根因是表里只有整数分钟列
+//   （cured_minutes = 秒 / 60 向下取整，取出前只固化几秒~几十秒就记成 0 分钟）。
+//   现在以**秒**为事实源：`cured_seconds` 列记本轮秒 + 前段分钟*60（累计口径），
+//   `cured_minutes` 由同一式子整除换算（保持续接基准/汇总的分钟口径不变）；
+//   报表实际固化列走 `CuredText`（不足 1 分钟显示秒、满 1 分钟按分钟显示，未开计时="—"）；老库升级时
+//   EnsureSchema 自动 ALTER 补列并按"开计时→离架"时刻差回填历史"中途取出"行的秒数。
+//
 // 线程纪律（铁律 2）：**所有写库调用方必须放后台线程**（扫码事件、过账
 //   挂点都在 UI 线程/状态机锁内触发，绝不能同步写库）。本类内部对写操作
 //   加锁串行化——SQLite 写锁是文件级的，短连接 + 串行写是最省心的并发策略
@@ -118,8 +126,20 @@ public sealed class SlotTraceRow
     /// <summary>离架时刻；空=仍在架。</summary>
     public string LeftAt { get; set; } = "";
 
-    /// <summary>实际固化时长（分钟）；-1=未开过计时。</summary>
+    /// <summary>实际固化时长（分钟，累计=本轮分钟+前段；向下取整）；-1=未开过计时。</summary>
     public int CuredMinutes { get; set; } = -1;
+
+    /// <summary>
+    /// 实际固化时长（**秒**，V0.0.117 起的事实源）：本轮从开计时到离架/取出的
+    /// 秒数 + 前段已固化分钟 × 60（续接件累计口径）。-1=未开过计时。
+    ///
+    /// 为什么要秒：现场中途取出往往只固化了几十秒，旧版只存分钟（秒/60 向下取整）
+    /// 记成 0 分钟，客户看报表"实际固化=0"以为没有记录取出前的时间。
+    /// </summary>
+    public int CuredSeconds { get; set; } = -1;
+
+    /// <summary>实际固化时长的报表展示文本（"25秒"/"18分"/"8小时"；未开计时="—"）。</summary>
+    public string CuredText => SlotTraceDuration.Format(CuredSeconds);
 
     /// <summary>结束原因（枚举）。</summary>
     public SlotTraceEndReason EndReason { get; set; } = SlotTraceEndReason.None;
@@ -174,8 +194,40 @@ public sealed class SlotTraceSummaryRow
     /// <summary>最近一次离架时刻。</summary>
     public string LastLeftAt { get; set; } = "";
 
-    /// <summary>累计固化时长（分钟，求和）。</summary>
+    /// <summary>累计固化时长（分钟，各件 cured_minutes 正数求和；保留分钟口径）。</summary>
     public int CuredMinutes { get; set; }
+
+    /// <summary>累计固化时长（秒，各件 cured_seconds 正数求和；V0.0.117 起汇总展示用它）。</summary>
+    public int CuredSeconds { get; set; }
+
+    /// <summary>累计固化时长的报表展示文本（"25秒"/"18分"/"8小时"）。</summary>
+    public string CuredText => SlotTraceDuration.Format(CuredSeconds);
+}
+
+/// <summary>
+/// 追溯时长展示文本（纯函数，报表明细/汇总/日志/CSV 同源）：
+///   -1（未开计时）→ "—"；**不足 1 分钟** → "N秒"（如 25 秒取出也能看见真实值）；
+///   **满 1 分钟**按分钟口径显示（向下取整，与 cured_minutes 同口径）——&lt;1 小时 → "M分"；
+///   ≥1 小时 → "H小时"（零分省略）/ "H小时M分"。
+/// 为什么不在 XAML 用字符串格式化：秒/分/小时三档与零分省略是业务口径，
+/// 放 Core 一份，界面/CSV/日志三处不会各写各的。
+/// </summary>
+public static class SlotTraceDuration
+{
+    /// <summary>秒数 → 展示文本（负值="—"；不足 1 分钟显示秒，满 1 分钟按分钟向下取整显示）。</summary>
+    public static string Format(int totalSeconds)
+    {
+        if (totalSeconds < 0)
+            return "—";
+        if (totalSeconds < 60)
+            return $"{totalSeconds}秒";
+        int totalMinutes = totalSeconds / 60;      // 满 1 分钟收起秒数（与 cured_minutes 同口径）
+        int hours = totalMinutes / 60;
+        int minutes = totalMinutes % 60;
+        if (hours > 0)
+            return minutes > 0 ? $"{hours}小时{minutes}分" : $"{hours}小时";
+        return $"{minutes}分";
+    }
 }
 
 /// <summary>报表筛选条件（时间范围/库位码/SN/结束原因，空=不限）。</summary>
@@ -237,10 +289,11 @@ public sealed class SlotProductTraceStore
     /// 建表 + 建视图（幂等；启动时装配调一次即可，删表重建也安全）。
     /// 列名用英文 snake_case（中文列名是老 VB 项目遗留，新表不复制）。
     ///
-    /// 迁移：老库（V0.0.98 建的那张）缺 prior_cured_minutes 列——SQLite 不
-    /// 支持 "ADD COLUMN IF NOT EXISTS"，故先查 pragma table_info 确认列在不在，
-    /// 不在再 ALTER TABLE ADD COLUMN（幂等：第二次启动列已存在就不动）。
-    /// 列缺省 0 = 全新件（前段无固化），历史行不需要回填。
+    /// 迁移（老库自动升级，幂等）：
+    ///   - 缺 prior_cured_minutes（V0.0.98 老库）→ ALTER 补列（缺省 0=全新件）；
+    ///   - 缺 cured_seconds（V0.0.117 前老库）→ ALTER 补列 + 回填（见 BackfillCuredSeconds：
+    ///     中途取出且旧版按分钟取整成 0 的记录按"开计时→离架"时间差还原秒数）；
+    ///   - 视图每次 DROP+CREATE 重建（派生数据零风险，顺带补上 cured_seconds 汇总列）。
     /// </summary>
     public void EnsureSchema()
     {
@@ -259,6 +312,7 @@ public sealed class SlotProductTraceStore
                 "planned_minutes INTEGER NOT NULL DEFAULT 0, " +
                 "left_at TEXT, " +
                 "cured_minutes INTEGER NOT NULL DEFAULT -1, " +
+                "cured_seconds INTEGER NOT NULL DEFAULT -1, " +
                 "end_reason INTEGER NOT NULL DEFAULT 0, " +
                 "alarm_flag INTEGER NOT NULL DEFAULT 0, " +
                 "prior_cured_minutes INTEGER NOT NULL DEFAULT 0, " +
@@ -271,13 +325,23 @@ public sealed class SlotProductTraceStore
                     "ALTER TABLE slot_product_trace " +
                     "ADD COLUMN prior_cured_minutes INTEGER NOT NULL DEFAULT 0", null);
             }
+            if (!ColumnExists("slot_product_trace", "cured_seconds"))
+            {
+                _db.ExecuteNonQuery(
+                    "ALTER TABLE slot_product_trace " +
+                    "ADD COLUMN cured_seconds INTEGER NOT NULL DEFAULT -1", null);
+                BackfillCuredSeconds();
+            }
 
             // 库位汇总视图：一个库位一行（现场看"这个库位放过几个、几个正常"）。
             // 用 COUNT/SUM 聚合，异常件 = 结束原因非 0 且非"正常放行"。
             // last_bound_at = 该库位最近一次绑定时刻——报表"时间范围"筛汇总时
             // 按"最近一次绑定落在范围内"判定（V0.0.100 修正：此前按 first_bound_at
             // 筛，老库位晚些再绑产品时筛"今天"反而看不到，与明细口径对不上）。
-            // 视图是派生数据，先 DROP 再建零风险——老库（无 last_bound_at 列）重启即升级。
+            // cured_seconds = 各件累计秒正数求和（V0.0.117：汇总展示按秒，避免短时
+            // 取出全记 0 分；cured_minutes 列保留分钟口径）。
+            // 视图是派生数据，先 DROP 再建零风险——老库（无 last_bound_at /
+            // cured_seconds 列）重启即升级。
             _db.ExecuteNonQuery("DROP VIEW IF EXISTS slot_trace_summary", null);
             _db.ExecuteNonQuery(
                 "CREATE VIEW slot_trace_summary AS " +
@@ -289,9 +353,35 @@ public sealed class SlotProductTraceStore
                 "MIN(bound_at) AS first_bound_at, " +
                 "MAX(bound_at) AS last_bound_at, " +
                 "MAX(left_at) AS last_left_at, " +
-                "SUM(CASE WHEN cured_minutes > 0 THEN cured_minutes ELSE 0 END) AS cured_minutes " +
+                "SUM(CASE WHEN cured_minutes > 0 THEN cured_minutes ELSE 0 END) AS cured_minutes, " +
+                "SUM(CASE WHEN cured_seconds > 0 THEN cured_seconds ELSE 0 END) AS cured_seconds " +
                 "FROM slot_product_trace GROUP BY rack, level, location_code", null);
         }
+    }
+
+    /// <summary>
+    /// 老库升级回填 `cured_seconds`（V0.0.117；只在列刚补上时调用一次）：
+    ///   - 中途取出（end_reason=2）且有开计时与离架时刻 → 用两时刻差（秒，四舍五入）
+    ///     + 前段分钟 × 60。旧版按分钟向下取整记成 0 的短时取出，回填后能还原真实秒数
+    ///     （现场样本：A01 25 秒、A02 1 秒）；
+    ///   - 其余已结束行 → `cured_minutes * 60`（分钟口径原样换算；报警终止行的离架
+    ///     时刻晚于终止时刻，不能拿时刻差算）；
+    ///   - 未开计时（cured_minutes=-1）→ -1。
+    /// </summary>
+    private void BackfillCuredSeconds()
+    {
+        _db.ExecuteNonQuery(
+            "UPDATE slot_product_trace SET cured_seconds = CASE " +
+            "WHEN end_reason = @takenOut " +
+            "     AND curing_started_at IS NOT NULL AND curing_started_at <> '' " +
+            "     AND left_at IS NOT NULL AND left_at <> '' " +
+            "  THEN (CASE WHEN CAST(ROUND((julianday(left_at) - julianday(curing_started_at)) * 86400) AS INTEGER) < 0 " +
+            "             THEN 0 " +
+            "             ELSE CAST(ROUND((julianday(left_at) - julianday(curing_started_at)) * 86400) AS INTEGER) END) " +
+            "       + prior_cured_minutes * 60 " +
+            "WHEN cured_minutes < 0 THEN -1 " +
+            "ELSE cured_minutes * 60 END",
+            new Dictionary<string, object?> { ["@takenOut"] = (int)SlotTraceEndReason.TakenOut });
     }
 
     /// <summary>
@@ -395,20 +485,22 @@ public sealed class SlotProductTraceStore
 
     /// <summary>
     /// 离架（托盘离开 / 报警终止）：给该库位所有未结束记录盖离架时刻、
-    /// 实际固化时长与结束原因。curedMinutes=-1 表示没开过计时。
+    /// 实际固化时长与结束原因。curedSeconds=-1 表示没开过计时。
     ///
-    /// 累计口径（V0.0.99）：实际固化时长 = 本轮时长 + 该件的"前段已固化
-    /// 分钟"（prior_cured_minutes）——续接件放回后累计正好达计划时长；
-    /// 全新件 prior=0，累计=本轮，两者同一口径可比。
+    /// 累计口径（V0.0.99；V0.0.117 起输入改为秒）：实际固化**秒** = 本轮秒 + 该件
+    /// "前段已固化分钟" × 60（prior_cured_minutes）——续接件放回后累计正好达计划
+    /// 时长；全新件 prior=0，累计=本轮。`cured_minutes` 由同一式子整除换算
+    /// （保留分钟口径：续接基准/汇总用；短时取出不再因内部按分钟取整丢失秒数）。
     /// </summary>
-    public void MarkLeft(int rack, int level, DateTimeOffset at, int curedMinutes,
+    public void MarkLeft(int rack, int level, DateTimeOffset at, int curedSeconds,
         SlotTraceEndReason reason, bool alarmFlag = false, string? note = null)
     {
         lock (_writeGate)
         {
             _db.ExecuteNonQuery(
                 "UPDATE slot_product_trace SET left_at = @at, " +
-                "cured_minutes = CASE WHEN @cm < 0 THEN -1 ELSE @cm + prior_cured_minutes END, " +
+                "cured_seconds = CASE WHEN @cs < 0 THEN -1 ELSE @cs + prior_cured_minutes * 60 END, " +
+                "cured_minutes = CASE WHEN @cs < 0 THEN -1 ELSE (@cs + prior_cured_minutes * 60) / 60 END, " +
                 "end_reason = @er, " +
                 "alarm_flag = CASE WHEN @af = 1 THEN 1 ELSE alarm_flag END, " +
                 "operator_note = CASE WHEN @note IS NULL OR @note = '' THEN operator_note ELSE @note END " +
@@ -416,7 +508,7 @@ public sealed class SlotProductTraceStore
                 new Dictionary<string, object?>
                 {
                     ["@at"] = FormatTime(at),
-                    ["@cm"] = curedMinutes,
+                    ["@cs"] = curedSeconds,
                     ["@er"] = (int)reason,
                     ["@af"] = alarmFlag ? 1 : 0,
                     ["@note"] = note,
@@ -431,24 +523,27 @@ public sealed class SlotProductTraceStore
     /// 同一库位里其他产品继续固化，不受影响（这正是报警确认里
     /// 【继续计时】分支要表达的语义）。
     ///
-    /// 累计口径同 MarkLeft：本轮时长 + 前段时长 = 累计（续接件再被取出时
-    /// 累计要接着算，否则"接着之前固化继续"的基准会算少）。
+    /// 累计口径（V0.0.117 起输入为秒）：本轮秒 + 前段分钟 × 60 = 累计秒；
+    /// 续接件再被取出时累计接着算（否则"接着之前固化继续"的基准会算少）。
+    /// 短时取出（几秒~几十秒）不再因按分钟取整显示成 0。
     ///
-    /// 返回该件的**累计**已固化分钟（-1=没开过计时）；调用方据此登记
-    /// "待放回"台账（放回时弹窗问口径要用这个数）。
+    /// 返回该件的**累计**已固化秒数（-1=没开过计时）；调用方据此登记
+    /// "待放回"台账（台账分钟 = 累计秒整除 60，作为续接基准——向下取整
+    /// = 前段少算 → 本轮多固化，宁多勿少）。
     /// </summary>
     public int MarkTakenOut(int rack, int level, string productSn, DateTimeOffset at,
-        int curedMinutes, bool alarmFlag = true, string? note = null)
+        int curedSeconds, bool alarmFlag = true, string? note = null)
     {
         if (string.IsNullOrWhiteSpace(productSn))
             return -1;
         string sn = productSn.Trim();
-        int total = -1;
+        int totalSeconds = -1;
         lock (_writeGate)
         {
             _db.ExecuteNonQuery(
                 "UPDATE slot_product_trace SET left_at = @at, " +
-                "cured_minutes = CASE WHEN @cm < 0 THEN -1 ELSE @cm + prior_cured_minutes END, " +
+                "cured_seconds = CASE WHEN @cs < 0 THEN -1 ELSE @cs + prior_cured_minutes * 60 END, " +
+                "cured_minutes = CASE WHEN @cs < 0 THEN -1 ELSE (@cs + prior_cured_minutes * 60) / 60 END, " +
                 "end_reason = @er, " +
                 "alarm_flag = 1, " +
                 "operator_note = CASE WHEN @note IS NULL OR @note = '' THEN operator_note ELSE @note END " +
@@ -456,16 +551,16 @@ public sealed class SlotProductTraceStore
                 new Dictionary<string, object?>
                 {
                     ["@at"] = FormatTime(at),
-                    ["@cm"] = curedMinutes,
+                    ["@cs"] = curedSeconds,
                     ["@er"] = (int)SlotTraceEndReason.TakenOut,
                     ["@note"] = note,
                     ["@rack"] = rack,
                     ["@level"] = level,
                     ["@sn"] = sn,
                 });
-            // 回读累计值（写完再读一次，保证台账登记的数与库里一致）。
+            // 回读累计秒值（写完再读一次，保证台账登记的数与库里一致）。
             object? v = _db.ExecuteScalar(
-                "SELECT cured_minutes FROM slot_product_trace " +
+                "SELECT cured_seconds FROM slot_product_trace " +
                 "WHERE rack = @rack AND level = @level AND product_sn = @sn AND end_reason = @er " +
                 "ORDER BY id DESC LIMIT 1",
                 new Dictionary<string, object?>
@@ -475,21 +570,21 @@ public sealed class SlotProductTraceStore
                     ["@sn"] = sn,
                     ["@er"] = (int)SlotTraceEndReason.TakenOut,
                 });
-            total = v == null || v == DBNull.Value ? -1 : Convert.ToInt32(v);
+            totalSeconds = v == null || v == DBNull.Value ? -1 : Convert.ToInt32(v);
         }
         // 登记"待放回"台账：这件产品被中途取出过，再放回来时要问固化口径。
-        if (total >= 0)
+        if (totalSeconds >= 0)
         {
             RegisterTakeOut(new SlotTakeOutInfo
             {
                 ProductSn = sn,
                 Rack = rack,
                 Level = level,
-                CuredMinutes = total,
+                CuredMinutes = totalSeconds / 60,
                 At = at,
             });
         }
-        return total;
+        return totalSeconds;
     }
 
     /// <summary>
@@ -521,7 +616,7 @@ public sealed class SlotProductTraceStore
             "SELECT id, rack, level, location_code, product_sn, bound_at, " +
             "COALESCE(load_confirmed_at,'') AS load_confirmed_at, " +
             "COALESCE(curing_started_at,'') AS curing_started_at, " +
-            "planned_minutes, COALESCE(left_at,'') AS left_at, cured_minutes, " +
+            "planned_minutes, COALESCE(left_at,'') AS left_at, cured_minutes, cured_seconds, " +
             "end_reason, alarm_flag, prior_cured_minutes, operator_note " +
             "FROM slot_product_trace" + where + " ORDER BY id DESC LIMIT @take OFFSET @skip";
         ps["@take"] = take;
@@ -544,6 +639,7 @@ public sealed class SlotProductTraceStore
                 PlannedMinutes = Convert.ToInt32(r["planned_minutes"]),
                 LeftAt = r["left_at"]?.ToString() ?? "",
                 CuredMinutes = Convert.ToInt32(r["cured_minutes"]),
+                CuredSeconds = Convert.ToInt32(r["cured_seconds"]),
                 EndReason = (SlotTraceEndReason)Convert.ToInt32(r["end_reason"]),
                 AlarmFlag = Convert.ToInt32(r["alarm_flag"]) != 0,
                 PriorCuredMinutes = Convert.ToInt32(r["prior_cured_minutes"]),
@@ -600,7 +696,7 @@ public sealed class SlotProductTraceStore
         string sql =
             "SELECT s.rack, s.level, s.location_code, s.product_count, s.finished_count, " +
             "s.abnormal_count, s.active_count, COALESCE(s.first_bound_at,'') AS first_bound_at, " +
-            "COALESCE(s.last_left_at,'') AS last_left_at, s.cured_minutes " +
+            "COALESCE(s.last_left_at,'') AS last_left_at, s.cured_minutes, s.cured_seconds " +
             "FROM slot_trace_summary s" + where +
             " ORDER BY s.rack, s.level LIMIT @take OFFSET @skip";
         ps["@take"] = take;
@@ -622,6 +718,7 @@ public sealed class SlotProductTraceStore
                 FirstBoundAt = r["first_bound_at"]?.ToString() ?? "",
                 LastLeftAt = r["last_left_at"]?.ToString() ?? "",
                 CuredMinutes = Convert.ToInt32(r["cured_minutes"]),
+                CuredSeconds = Convert.ToInt32(r["cured_seconds"]),
             });
         }
         return rows;
@@ -698,7 +795,7 @@ public sealed class SlotProductTraceStore
     public int LoadTakeOutIndex()
     {
         var table = _db.ExecuteDataTable(
-            "SELECT t.rack, t.level, t.product_sn, t.cured_minutes, t.left_at " +
+            "SELECT t.rack, t.level, t.product_sn, t.cured_seconds, t.left_at " +
             "FROM slot_product_trace t " +
             "WHERE t.end_reason = @er " +
             "  AND t.id = (SELECT MAX(t2.id) FROM slot_product_trace t2 " +
@@ -711,12 +808,14 @@ public sealed class SlotProductTraceStore
             string sn = r["product_sn"]?.ToString() ?? "";
             if (string.IsNullOrWhiteSpace(sn))
                 continue;
+            int seconds = Convert.ToInt32(r["cured_seconds"]);
             items.Add(new SlotTakeOutInfo
             {
                 ProductSn = sn,
                 Rack = Convert.ToInt32(r["rack"]),
                 Level = Convert.ToInt32(r["level"]),
-                CuredMinutes = Convert.ToInt32(r["cured_minutes"]),
+                // 续接基准是分钟口径：累计秒向下取整为分钟（前段少算→本轮多固化，宁多勿少）。
+                CuredMinutes = seconds < 0 ? 0 : seconds / 60,
                 At = ParseTime(r["left_at"]?.ToString()),
             });
         }

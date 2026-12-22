@@ -1443,6 +1443,46 @@ public class SlotCuringMachineTests
         }
     }
 
+    [Fact(DisplayName = "取出前已固化秒数：按相位取值（计时中/已放行/已终止）")]
+    public void GetCuredSeconds_ByPhase()
+    {
+        var (bus, machine, _) = Make(new CuringPolicy { Name = "T", GlobalMinutes = 60 });
+        using (machine)
+        {
+            Assert.Equal(0, machine.GetCuredSeconds(1, 1));       // 空位
+            bus.SetInput(Tray(1, 1), true);
+            _now += TimeSpan.FromSeconds(25);
+            Assert.Equal(25, machine.GetCuredSeconds(1, 1));      // Curing：开计时至今
+
+            // Done：到点放行后按本轮锁定时长（60 分 = 3600 秒）
+            _now += TimeSpan.FromMinutes(60);
+            machine.Pump(_now);
+            Assert.Equal(SlotPhase.Done, machine.GetStatus(1, 1)!.Phase);
+            Assert.Equal(3600, machine.GetCuredSeconds(1, 1));
+
+            // Terminated：开计时→终止时刻（停表后不再随当前时钟增长）
+            bus.SetInput(Tray(2, 1), true);
+            _now += TimeSpan.FromSeconds(42);
+            Assert.True(machine.TerminateCuring(2, 1, out int termSeconds));
+            Assert.Equal(42, termSeconds);
+            _now += TimeSpan.FromMinutes(10);
+            Assert.Equal(42, machine.GetCuredSeconds(2, 1));
+        }
+    }
+
+    [Fact(DisplayName = "取出前已固化秒数：等门控未开计时为 0")]
+    public void GetCuredSeconds_WaitingGate_IsZero()
+    {
+        var (bus, machine, _) = Make(new CuringPolicy { Name = "T", GlobalMinutes = 60, GrillGate = true });
+        using (machine)
+        {
+            bus.SetInput(GrillL(1, 1), true);   // 被挡（本组剧本常开极性：ON=挡）
+            bus.SetInput(Tray(1, 1), true);
+            Assert.Equal(SlotPhase.WaitingGate, machine.GetStatus(1, 1)!.Phase);
+            Assert.Equal(0, machine.GetCuredSeconds(1, 1));
+        }
+    }
+
     // ---------- 报警产生边沿（V0.0.97：追溯库打"经历过报警"标记） ----------
 
     [Fact(DisplayName = "报警产生边沿：只在真正亮起时抛一次")]

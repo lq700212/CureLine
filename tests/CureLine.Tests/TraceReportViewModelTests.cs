@@ -61,7 +61,7 @@ public class TraceReportViewModelTests : IDisposable
         var store = MakeStore();
         store.AddBound(1, 1, "SN-1", At(8, 0));
         store.AddBound(2, 1, "SN-2", At(8, 1));
-        store.MarkLeft(1, 1, At(9, 0), 120, SlotTraceEndReason.Released);
+        store.MarkLeft(1, 1, At(9, 0), 120 * 60, SlotTraceEndReason.Released);
 
         var vm = new CureStation.ViewModels.TraceReportViewModel(store);
         vm.QueryAsync();
@@ -245,7 +245,7 @@ public class TraceReportViewModelTests : IDisposable
     {
         var store = MakeStore();
         store.AddBound(1, 1, "SN-1", At(8, 0));
-        store.MarkLeft(1, 1, At(9, 0), 30, SlotTraceEndReason.TakenOut);
+        store.MarkLeft(1, 1, At(9, 0), 30 * 60, SlotTraceEndReason.TakenOut);
 
         var vm = new CureStation.ViewModels.TraceReportViewModel(store);
         Assert.Equal("全部", vm.ReasonOptions[0]);
@@ -256,6 +256,7 @@ public class TraceReportViewModelTests : IDisposable
         WaitUntil(() => vm.Rows.Count > 0);
         Assert.Single(vm.Rows);
         Assert.Equal(SlotTraceEndReason.TakenOut, vm.Rows[0].EndReason);
+        Assert.Equal("30分", vm.Rows[0].CuredText);   // V0.0.117 实际固化展示文本
     }
 
     [Fact(DisplayName = "报表：导出 CSV 导当前筛选下的全部记录（含表头/中文不乱码）")]
@@ -274,6 +275,7 @@ public class TraceReportViewModelTests : IDisposable
         var lines = File.ReadAllLines(path, Encoding.UTF8);
         Assert.Contains("产品SN", lines[0]);
         Assert.Contains("结束原因", lines[0]);
+        Assert.Contains("实际固化(秒)", lines[0]);   // V0.0.117 导出带秒级列
         Assert.Equal(4, lines.Length);           // 表头 + 3 件
         Assert.Contains(lines, l => l.Contains("SN-1"));
         Assert.Contains(lines, l => l.Contains("SN-3"));

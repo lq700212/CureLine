@@ -59,7 +59,7 @@ public class SlotProductTraceStoreTests : IDisposable
         // 续接件：前段已固化 480 分钟（8 小时），本轮计划 1440（24 小时）
         store.AddBound(1, 1, "SN-R", At(), priorMinutes: 480);
         store.MarkCuringStarted(1, 1, At(8, 1), 1440);
-        store.MarkLeft(1, 1, At(8, 2), 960, SlotTraceEndReason.Released);
+        store.MarkLeft(1, 1, At(8, 2), 960 * 60, SlotTraceEndReason.Released);
 
         var row = Assert.Single(store.Query(new SlotTraceFilter(), 0, 10));
         Assert.Equal(480, row.PriorCuredMinutes);
@@ -73,7 +73,7 @@ public class SlotProductTraceStoreTests : IDisposable
     {
         var store = MakeStore();
         store.AddBound(1, 1, "SN-N", At());
-        store.MarkLeft(1, 1, At(8, 2), 120, SlotTraceEndReason.Released);
+        store.MarkLeft(1, 1, At(8, 2), 120 * 60, SlotTraceEndReason.Released);
 
         var row = Assert.Single(store.Query(new SlotTraceFilter(), 0, 10));
         Assert.Equal(0, row.PriorCuredMinutes);
@@ -87,10 +87,10 @@ public class SlotProductTraceStoreTests : IDisposable
         store.AddBound(2, 1, "SN-R", At());
         store.MarkCuringStarted(2, 1, At(8, 1), 1440);
 
-        int total = store.MarkTakenOut(2, 1, "SN-R", At(8, 2), 480, alarmFlag: true,
+        int total = store.MarkTakenOut(2, 1, "SN-R", At(8, 2), 480 * 60, alarmFlag: true,
             note: "报警确认取出（补扫）");
 
-        Assert.Equal(480, total);              // 累计已固化分钟
+        Assert.Equal(480 * 60, total);        // 累计已固化秒（V0.0.117 秒口径）
         var info = store.TryGetTakeOut("SN-R");
         Assert.NotNull(info);
         Assert.Equal(2, info!.Rack);
@@ -105,7 +105,7 @@ public class SlotProductTraceStoreTests : IDisposable
     {
         var store = MakeStore();
         store.AddBound(2, 1, "SN-R", At());
-        store.MarkTakenOut(2, 1, "SN-R", At(8, 2), 480);
+        store.MarkTakenOut(2, 1, "SN-R", At(8, 2), 480 * 60);
         Assert.NotNull(store.TryGetTakeOut("SN-R"));
 
         // 放回新库位重新上料 → 待放回台账移除
@@ -119,9 +119,9 @@ public class SlotProductTraceStoreTests : IDisposable
     {
         var store = MakeStore();
         store.AddBound(2, 1, "SN-R", At());
-        store.MarkTakenOut(2, 1, "SN-R", At(8, 2), 480);
+        store.MarkTakenOut(2, 1, "SN-R", At(8, 2), 480 * 60);
         store.AddBound(2, 2, "SN-N", At());
-        store.MarkTakenOut(2, 2, "SN-N", At(8, 3), 60);
+        store.MarkTakenOut(2, 2, "SN-N", At(8, 3), 60 * 60);
 
         // 模拟重启：新实例从同一个库装载台账
         var db = new SqliteHelper(Path.Combine(_tmp, "trace.db3"));
@@ -162,7 +162,7 @@ public class SlotProductTraceStoreTests : IDisposable
         var store = MakeStore();
         store.AddBound(1, 1, "SN-1", At());
         store.MarkCuringStarted(1, 1, At(8, 0), 120);
-        store.MarkLeft(1, 1, At(10, 0), 120, SlotTraceEndReason.Released);
+        store.MarkLeft(1, 1, At(10, 0), 120 * 60, SlotTraceEndReason.Released);
 
         var row = store.Query(new SlotTraceFilter(), 0, 10).Single();
         Assert.Equal(120, row.CuredMinutes);
@@ -177,7 +177,7 @@ public class SlotProductTraceStoreTests : IDisposable
         store.AddBound(1, 1, "SN-1", At());
         store.AddBound(1, 1, "SN-2", At());
         store.MarkCuringStarted(1, 1, At(8, 0), 120);
-        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 30);
+        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 30 * 60);
 
         var rows = store.Query(new SlotTraceFilter(), 0, 10);
         var taken = rows.Single(r => r.ProductSn == "SN-1");
@@ -199,8 +199,8 @@ public class SlotProductTraceStoreTests : IDisposable
         store.MarkCuringStarted(1, 1, At(8, 0), 120);
 
         // 1-1：SN-1 中途取出（异常），SN-2 随后正常放行（库位级盖章只盖未结束件）
-        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 30);
-        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
+        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 30 * 60);
+        store.MarkLeft(1, 1, At(9, 0), 60 * 60, SlotTraceEndReason.Released);
         // 2-1：SN-3 仍在架（未结束）
 
         var stats = store.Stats(new SlotTraceFilter());
@@ -217,7 +217,7 @@ public class SlotProductTraceStoreTests : IDisposable
         var store = MakeStore();
         store.AddBound(1, 1, "SN-A", At(8, 0));
         store.AddBound(2, 1, "SN-B", At(9, 0));
-        store.MarkLeft(1, 1, At(10, 0), 120, SlotTraceEndReason.Released);
+        store.MarkLeft(1, 1, At(10, 0), 120 * 60, SlotTraceEndReason.Released);
 
         Assert.Equal(1, store.Count(new SlotTraceFilter { LocationCode = "A01" }));
         Assert.Equal(1, store.Count(new SlotTraceFilter { ProductSn = "SN-B" }));
@@ -234,9 +234,9 @@ public class SlotProductTraceStoreTests : IDisposable
         store.AddBound(1, 1, "SN-1", At(8, 0));
         store.AddBound(1, 1, "SN-2", At(8, 1));
         store.AddBound(2, 1, "SN-3", At(8, 2));
-        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 20);
-        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
-        store.MarkLeft(2, 1, At(9, 2), 90, SlotTraceEndReason.Released);
+        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 20 * 60);
+        store.MarkLeft(1, 1, At(9, 0), 60 * 60, SlotTraceEndReason.Released);
+        store.MarkLeft(2, 1, At(9, 2), 90 * 60, SlotTraceEndReason.Released);
 
         var rows = store.QuerySummary(new SlotTraceFilter(), 0, 50);
         Assert.Equal(2, rows.Count);
@@ -363,8 +363,8 @@ public class SlotProductTraceStoreTests : IDisposable
         store.AddBound(1, 1, "SN-A", At(8, 0));
         store.AddBound(1, 1, "SN-B", At(8, 1));
         store.AddBound(2, 1, "SN-C", At(8, 2));
-        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
-        store.MarkLeft(2, 1, At(9, 2), 90, SlotTraceEndReason.Released);
+        store.MarkLeft(1, 1, At(9, 0), 60 * 60, SlotTraceEndReason.Released);
+        store.MarkLeft(2, 1, At(9, 2), 90 * 60, SlotTraceEndReason.Released);
 
         // 按 SN 片段筛：只出 A01 一行；汇总数字仍是 A01 全量 2 件（不是只算命中的 1 件）
         var a01 = Assert.Single(store.QuerySummary(new SlotTraceFilter { ProductSn = "SN-A" }, 0, 50));
@@ -385,9 +385,9 @@ public class SlotProductTraceStoreTests : IDisposable
         store.AddBound(1, 1, "SN-1", At(8, 0));
         store.AddBound(1, 1, "SN-2", At(8, 1));
         store.AddBound(2, 1, "SN-3", At(8, 2));
-        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 20);
-        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
-        store.MarkLeft(2, 1, At(9, 2), 90, SlotTraceEndReason.Released);
+        store.MarkTakenOut(1, 1, "SN-1", At(8, 30), 20 * 60);
+        store.MarkLeft(1, 1, At(9, 0), 60 * 60, SlotTraceEndReason.Released);
+        store.MarkLeft(2, 1, At(9, 2), 90 * 60, SlotTraceEndReason.Released);
 
         // 中途取出只在 A01：汇总只出 A01，行数字仍全量（2 件、正常 1、异常 1）
         var taken = Assert.Single(store.QuerySummary(
@@ -406,8 +406,8 @@ public class SlotProductTraceStoreTests : IDisposable
         // 同库位两件：SN-RELEASE 正常放行，SN-TAKEN 中途取出
         store.AddBound(1, 1, "SN-RELEASE", At(8, 0));
         store.AddBound(1, 1, "SN-TAKEN", At(8, 1));
-        store.MarkTakenOut(1, 1, "SN-TAKEN", At(8, 30), 20);
-        store.MarkLeft(1, 1, At(9, 0), 60, SlotTraceEndReason.Released);
+        store.MarkTakenOut(1, 1, "SN-TAKEN", At(8, 30), 20 * 60);
+        store.MarkLeft(1, 1, At(9, 0), 60 * 60, SlotTraceEndReason.Released);
 
         // 明细口径：SN-RELEASE 且 中途取出 = 0 条（同一件不满足）
         Assert.Equal(0, store.Count(new SlotTraceFilter
@@ -429,5 +429,110 @@ public class SlotProductTraceStoreTests : IDisposable
         {
             ProductSn = "SN-TAKEN", EndReason = SlotTraceEndReason.TakenOut,
         }));
+    }
+
+    // ---------- 秒级固化时长（V0.0.117：中途取出记录取出前已固化时长） ----------
+
+    [Fact(DisplayName = "追溯库：中途取出按秒记录取出前时长（25 秒不再被分钟取整成 0）")]
+    public void Store_TakenOut_RecordsSeconds_ShowsPreTakeOutDuration()
+    {
+        var store = MakeStore();
+        store.AddBound(1, 1, "SN-25S", At());
+        store.MarkCuringStarted(1, 1, At(8, 0), 1440);
+        store.MarkLeft(1, 1, At(8, 0), 25, SlotTraceEndReason.TakenOut);
+
+        var row = Assert.Single(store.Query(new SlotTraceFilter(), 0, 10));
+        Assert.Equal(25, row.CuredSeconds);
+        Assert.Equal(0, row.CuredMinutes);        // 分钟列按整分钟换算，仍是 0
+        Assert.Equal("25秒", row.CuredText);      // 报表列看取出前真实固化时长
+    }
+
+    [Fact(DisplayName = "追溯库：续接件累计秒=前段分钟×60+本轮秒")]
+    public void Store_Resume_AccumulatesSeconds()
+    {
+        var store = MakeStore();
+        store.AddBound(1, 1, "SN-R", At(), priorMinutes: 480);
+        store.MarkCuringStarted(1, 1, At(8, 0), 1440);
+        store.MarkLeft(1, 1, At(8, 1), 25, SlotTraceEndReason.TakenOut);
+
+        var row = Assert.Single(store.Query(new SlotTraceFilter(), 0, 10));
+        Assert.Equal(480 * 60 + 25, row.CuredSeconds);
+        Assert.Equal(480, row.CuredMinutes);
+        Assert.Equal("8小时", row.CuredText);      // 满 1 分钟按分钟口径显示（零分省略）
+    }
+
+    [Fact(DisplayName = "追溯库：MarkTakenOut 返回累计秒、台账续接基准按分钟向下取整")]
+    public void Store_TakenOut_ReturnsSeconds_LedgerMinutesFloor()
+    {
+        var store = MakeStore();
+        store.AddBound(2, 1, "SN-S", At());
+        store.MarkCuringStarted(2, 1, At(8, 0), 1440);
+
+        int total = store.MarkTakenOut(2, 1, "SN-S", At(8, 0), 25);
+
+        Assert.Equal(25, total);                   // 返回值=累计秒
+        var info = store.TryGetTakeOut("SN-S")!;
+        Assert.Equal(0, info.CuredMinutes);        // 不足 1 分钟：续接基准 0（本轮多固化，宁多勿少）
+        Assert.Equal(25, store.Query(new SlotTraceFilter(), 0, 10).Single().CuredSeconds);
+    }
+
+    [Fact(DisplayName = "追溯库：老库升级自动补 cured_seconds 列并回填中途取出的真实秒数")]
+    public void Store_LegacySchema_BackfillsCuredSeconds()
+    {
+        // 模拟 V0.0.116 老库（无 cured_seconds 列）+ 现场两条"中途取出 0 分钟"样本
+        var db = new SqliteHelper(Path.Combine(_tmp, "legacy.db3"));
+        db.EnsureDatabase();
+        db.ExecuteNonQuery(
+            "CREATE TABLE slot_product_trace (" +
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, rack INTEGER NOT NULL, level INTEGER NOT NULL, " +
+            "location_code TEXT NOT NULL, product_sn TEXT NOT NULL, bound_at TEXT NOT NULL, " +
+            "load_confirmed_at TEXT, curing_started_at TEXT, planned_minutes INTEGER NOT NULL DEFAULT 0, " +
+            "left_at TEXT, cured_minutes INTEGER NOT NULL DEFAULT -1, end_reason INTEGER NOT NULL DEFAULT 0, " +
+            "alarm_flag INTEGER NOT NULL DEFAULT 0, operator_note TEXT NOT NULL DEFAULT '', " +
+            "prior_cured_minutes INTEGER NOT NULL DEFAULT 0)", null);
+        db.ExecuteNonQuery(
+            "INSERT INTO slot_product_trace " +
+            "(rack, level, location_code, product_sn, bound_at, curing_started_at, planned_minutes, " +
+            " left_at, cured_minutes, end_reason, alarm_flag) VALUES " +
+            "(1, 1, 'A01', 'SN-25S', '2026-11-10 23:29:30', '2026-11-10 23:29:36', 1440, " +
+            " '2026-11-10 23:30:01', 0, 2, 1), " +
+            "(1, 2, 'A02', 'SN-1S', '2026-12-22 11:44:53', '2026-12-22 11:55:47', 1440, " +
+            " '2026-12-22 11:55:48', 0, 2, 1)", null);
+
+        var store = new SlotProductTraceStore(db);
+        store.EnsureSchema();   // 老库升级：ALTER 补列 + 回填 + 重建视图
+
+        var rows = store.Query(new SlotTraceFilter(), 0, 10);
+        var row25 = rows.Single(r => r.ProductSn == "SN-25S");
+        var row1 = rows.Single(r => r.ProductSn == "SN-1S");
+        Assert.Equal(25, row25.CuredSeconds);
+        Assert.Equal("25秒", row25.CuredText);
+        Assert.Equal(1, row1.CuredSeconds);
+        Assert.Equal("1秒", row1.CuredText);
+
+        // 汇总视图同步带出秒（A01=25 秒、A02=1 秒，不再都是 0 分）
+        var summaries = store.QuerySummary(new SlotTraceFilter(), 0, 10);
+        Assert.Equal(2, summaries.Count);
+        var a01 = summaries.Single(s => s.LocationCode == "A01");
+        var a02 = summaries.Single(s => s.LocationCode == "A02");
+        Assert.Equal(25, a01.CuredSeconds);
+        Assert.Equal("25秒", a01.CuredText);
+        Assert.Equal(1, a02.CuredSeconds);
+        Assert.Equal("1秒", a02.CuredText);
+    }
+
+    [Fact(DisplayName = "追溯时长文本：不足 1 分钟显示秒、满 1 分钟按分钟向下取整且零分省略")]
+    public void DurationText_FormatsAllRanges()
+    {
+        Assert.Equal("—", SlotTraceDuration.Format(-1));
+        Assert.Equal("0秒", SlotTraceDuration.Format(0));
+        Assert.Equal("25秒", SlotTraceDuration.Format(25));
+        Assert.Equal("59秒", SlotTraceDuration.Format(59));
+        Assert.Equal("1分", SlotTraceDuration.Format(60));
+        Assert.Equal("18分", SlotTraceDuration.Format(18 * 60 + 30));     // 满 1 分钟收起秒数
+        Assert.Equal("1小时", SlotTraceDuration.Format(3600));
+        Assert.Equal("8小时30分", SlotTraceDuration.Format(8 * 3600 + 30 * 60));
+        Assert.Equal("8小时", SlotTraceDuration.Format(8 * 3600 + 25));   // 零分省略、秒不计
+        Assert.Equal("1小时1分", SlotTraceDuration.Format(3661));
     }
 }

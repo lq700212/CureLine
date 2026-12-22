@@ -427,7 +427,9 @@
                                     <DataGridTextColumn Header="开计时" Binding="{Binding CuringStartedAt}" Width="140"/>
                                     <DataGridTextColumn Header="计划(分)" Binding="{Binding PlannedMinutes}" Width="70"/>
                                     <DataGridTextColumn Header="离架时刻" Binding="{Binding LeftAt}" Width="140"/>
-                                    <DataGridTextColumn Header="实际固化(分)" Binding="{Binding CuredMinutes}" Width="90"/>
+                                    <!-- 实际固化走 CuredText（秒/分/小时自适应，V0.0.117：
+                                         中途取出几十秒也如实显示"25秒"，不再被分钟取整成 0） -->
+                                    <DataGridTextColumn Header="实际固化" Binding="{Binding CuredText}" Width="110"/>
                                     <DataGridTemplateColumn Header="结束原因" Width="90">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
@@ -477,7 +479,7 @@
                                     <DataGridTextColumn Header="在架" Binding="{Binding ActiveCount}" Width="70"/>
                                     <DataGridTextColumn Header="首次绑定" Binding="{Binding FirstBoundAt}" Width="150"/>
                                     <DataGridTextColumn Header="最近离架" Binding="{Binding LastLeftAt}" Width="150"/>
-                                    <DataGridTextColumn Header="累计固化(分)" Binding="{Binding CuredMinutes}" Width="110"/>
+                                    <DataGridTextColumn Header="累计固化" Binding="{Binding CuredText}" Width="110"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </Grid>
