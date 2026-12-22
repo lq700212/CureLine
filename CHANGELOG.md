@@ -2,6 +2,75 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.120（2026-12-22，主窗扫码提示醒目化：实底分色胶囊 + 扫码图标 + 呼吸动效）
+
+- **需求（客户反馈）**：主窗统计行中间的「请扫库位码」提示不醒目——原为白/玻璃底
+  小胶囊 + 8px 小圆点 + 11.5px 灰蓝字，与左侧五个统计胶囊同款，操作指令被当成
+  普通统计数字；黄色待扫产品码、红色未绑告警也只换小圆点颜色。
+- **视觉升级（`MainWindow.xaml` 扫码胶囊 + 双主题 6 键）**：
+  - 四态实底分色（`ScanState` 单口径，`RefreshScanState` 唯一写点）：
+    `Off` 灰弱（未启用/未配置/未连接，保持原白/玻璃底灰字，不抢眼）·
+    `Wait` 蓝实底白字（已连接待扫库位码，2.2s 柔和呼吸）·
+    `Product` 黄实底深字（已扫库位待产品码，2.2s 柔和呼吸，右侧仍出【取消】）·
+    `Warn` 红实底白字（在架托盘未绑产品，1.0s 告警快呼吸）。
+  - 图标由 8px 圆点换为 `Geo.Scanner` 扫码图标（扫描框+条码竖线，描边随前景色），
+    文字 11.5→13px SemiBold、胶囊 Padding 11,4→14,6（尺寸略大一档）；
+    前景色经 `Border.Tag` 传 Brush（图标/文字同源）。
+  - 主题键（Light/Dark 同名异值）：`Brush.ScanPillWaitBg/Fg`、
+    `Brush.ScanPillProductBg/Fg`、`Brush.ScanPillWarnBg/Fg`；深色主题蓝/红底压暗
+    一档、黄底配深字保对比。呼吸动画走 `Opacity`（DataTrigger 单值互斥，无多动画
+    叠加竞态；退出瞬时归 1，沿用报警脉动同款写法）。
+- **VM 收敛**：`MainViewModel` 删 `ScanWaitingProduct`/`ScanWarning` 两布尔，
+  新增 `ScanState`（"Off"/"Wait"/"Product"/"Warn"，与文案分支一一对应）；
+  `ScanConnected` 保留（日志窗系统状态卡仍消费）。
+- **文档/测试同步**：AGENTS.md 扫码绑定语义补扫码引导胶囊口径；客户技术工艺
+  手册/操作员手册同步四态底色口径（灰/蓝/黄/红，并修正客户手册残留的
+  "15 秒没扫码"旧口径）；`CureStationViewModelTests` 未启用用例补
+  `ScanState=="Off"` 断言；全量 688/688 全绿。主窗 DocShot 镜头重拍核验
+  浅/深主题观感。
+
+## V0.0.119（2026-12-22，「自定义」策略缺省固化时长改 24 小时）
+
+- **需求（用户拍板）**：「自定义」策略的缺省全局固化时长由 120 分钟改为 **24 小时
+  （1440 分钟）**；预置模板（标准固化 120/快速固化 60/深度固化 240/分层固化/
+  特殊仓位示例）保持原示例值不动。
+- **缺省时长真源收口**：`CuringPolicy.DefaultGlobalMinutes = 1440` 一处定义，
+  以下落点全部引用它（不再散写 120）：`CuringPolicy.GlobalMinutes` 属性缺省值、
+  `CuringPolicyStore.BuildDefaultBook` 的「自定义」策略、
+  `CuringPolicyViewModel` 自愈补回「自定义」与编辑区数字错兜底、
+  `SlotCuringMachine.FallbackMinutes`（策略缺失兜底）。
+- **已落盘配置不覆盖**：现场已有 `config/curingpolicy.json` 的显式值原样保留
+  （自愈只补缺失项/缺「自定义」策略时按新缺省补回）；首次启动、删除配置或
+  新部署生成的缺省库即为 24 小时。开发机旧运行产物（Release bin / DocShot seed
+  的 `curingpolicy.json`）已清理，重启即按新缺省生成。
+- **测试/文档同步**：`CureStationViewModelTests` 缺省口径断言与
+  `SlotCuringMachineTests` 兜底日志断言更新；`CuringPolicyTests` 新增
+  `DefaultBook_CustomIs24Hours_PresetsKeepExamples` 锁定新缺省与预置模板示例值；
+  AGENTS.md / `docs/固化程控_内部手册.md` / `docs/重构设计_20261028.md` 同步。
+  全量 **688/688 全绿**。
+
+## V0.0.118（2026-12-22，发版构建链集成 ConfuserEx 混淆 + 冒烟验证）
+
+- **发版包必须混淆（`tools/build.ps1 -Configuration Release -Pack` 全自动）**：
+  - 新增 `tools/confuse_release.crproj`：与子模块 kaleidoscope 发版链同一套防护组合
+    ——`anti tamper`（方法体加密 + 运行时完整性校验）+ `constants`（字符串/常量加密）+
+    `ctrl flow`（控制流打乱）+ `anti ildasm`；**`renamer` 故意不启用**（WPF XAML 绑定、
+    Newtonsoft.Json 序列化、配置窗/测试反射全按名，改名必断）。
+  - 模块口径：.NET 8 的 exe 是原生 apphost（不含 IL），真正混淆的是同名托管 DLL：
+    `CureStation.dll` / `CimGateway.dll` / `CureLine.Core.dll`；apphost exe 与第三方/子模块
+    DLL 原样保留。
+  - ConfuserEx 1.6.0 二进制不入库（`tools/ConfuserEx/` 已 gitignore，缺失时脚本按镜像自动
+    下载 v1.6.0）；它是 net472 程序，脚本自动把本机 .NET 8 运行时程序集
+    （`Microsoft.NETCore.App 8.x` + `Microsoft.WindowsDesktop.App 8.x`）铺进 stage 作依赖 probe。
+  - build.ps1 步骤扩为 9 步：第 7 步混淆（`-Pack` 自动执行）→ 第 8 步混淆版启动冒烟
+    （两个程序各起一次演示模式 `Simulate=1` 直达主窗，覆盖 WPF BAML + Core 配置/数据库/JSON
+    装载，失败即中止不发未验证包）→ 第 9 步打包时宿主 DLL 替换为混淆产物并逐字节哈希断言
+    （防误发未混淆版）；新增 `-NoAntiTamper` 降级档（anti tamper 与运行环境冲突时去掉完整性
+    校验，保留其余三项）。
+  - 验证：混淆后明文抽查（"软件授权"/"光栅报警"/"固化时间"等字面量在原版 3/1/7 处命中 →
+    混淆版 0 命中）；两程序混淆版冒烟均到主窗（固化程控 / CIM通信网关）；全量 **687/687 全绿**。
+  - 仓库纪律：`tools/ConfuserEx/` 不入库（工具/中间目录），配置与脚本入库。
+
 ## V0.0.117（2026-12-22，追溯库固化时长升级秒口径：中途取出也能看到取出前已固化多久）
 
 - **需求/根因（用户现场反馈）**：现场从库位中途取出产品后，追溯报表"实际固化(分)"

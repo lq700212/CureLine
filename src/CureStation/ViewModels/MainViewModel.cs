@@ -731,20 +731,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         private set => Set(ref _scanTip, value);
     }
 
-    private bool _scanWaitingProduct;
-    /// <summary>正在等产品码（黄点 + 显示【取消】按钮）。</summary>
-    public bool ScanWaitingProduct
+    private string _scanState = "Off";
+    /// <summary>
+    /// 扫码胶囊视觉态（V0.0.120 起 XAML 触发器单口径；RefreshScanState 唯一写点）：
+    /// Off=灰弱（未启用/未配置/未连接）· Wait=蓝实底（已连接待扫库位码）·
+    /// Product=黄实底（已扫库位待产品码）· Warn=红实底（在架托盘未绑产品）。
+    /// </summary>
+    public string ScanState
     {
-        get => _scanWaitingProduct;
-        private set => Set(ref _scanWaitingProduct, value);
-    }
-
-    private bool _scanWarning;
-    /// <summary>有在架托盘未绑产品（红点报警；只提示不拦截流程）。</summary>
-    public bool ScanWarning
-    {
-        get => _scanWarning;
-        private set => Set(ref _scanWarning, value);
+        get => _scanState;
+        private set => Set(ref _scanState, value);
     }
 
     private bool _scanConnected;
@@ -1290,15 +1286,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// 扫码胶囊唯一写点（阶段/未绑定报警/连接态三档 + 3 秒错误浮层覆盖）：
     /// 优先级 未启用 &gt; 未配置 &gt; 待扫产品码 &gt; 未绑定报警 &gt; 连接态。
+    /// V0.0.120 起同时写 ScanState（视觉四态：Off/Wait/Product/Warn），
+    /// 与文案分支一一对应——XAML 只按它切底色/前景/呼吸动效。
     /// </summary>
     private void RefreshScanState()
     {
         ScanConnected = _scanner?.IsConnected == true;
-        ScanWaitingProduct = _bindings.Phase == SlotBindingPhase.WaitingProduct;
+        bool waitingProduct = _bindings.Phase == SlotBindingPhase.WaitingProduct;
 
         if (!_scannerOptions.Enabled)
         {
-            ScanWarning = false;
+            ScanState = "Off";
             ScanText = "扫码：未启用";
             ScanTip = "扫码枪未启用。现场启用：设置→扫码枪配置（dev 专属）勾选启用并配好连接方式；" +
                       "或 config.ini [Scanner] 设 Enabled=1（TCP 方式配 TcpIp/TcpPort，串口方式填 " +
@@ -1306,7 +1304,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         else if (!_scannerOptions.HasPortTarget)
         {
-            ScanWarning = false;
+            ScanState = "Off";
             // 提示按接入方式说明缺哪一项（Tcp=TcpIp 空 / Serial=PortName+Keyword 空）。
             bool tcpMode = _scannerOptions.NormMode == "Tcp";
             ScanText = tcpMode ? "扫码：未配置 TCP 目标" : "扫码：未配置串口";
@@ -1317,9 +1315,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                   "PortName（设备管理器里的 COM 号）或 DeviceKeyword（设备名关键字）后保存；" +
                   "或手工改 ini 后重启程序";
         }
-        else if (ScanWaitingProduct)
+        else if (waitingProduct)
         {
-            ScanWarning = false;
+            ScanState = "Product";
             ScanText = _bindings.Prompt;   // "A01 待扫产品码（扫完再扫一次库位码结束上料）"
             ScanTip = "已扫库位码，请逐个扫产品二维码（一个库位可放多个产品）；" +
                       "全部扫完后再扫一次同一个库位码=上料结束。若要换库位，" +
@@ -1327,14 +1325,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
         else if (_unboundTrayCount > 0)
         {
-            ScanWarning = true;
+            ScanState = "Warn";
             ScanText = $"⚠ {_unboundTrayCount} 个在架托盘未绑产品";
             ScanTip = "托盘在架但库位没有绑定产品：请先扫库位码（A01~J12）、再逐个扫产品码，" +
                       "扫完再扫一次库位码结束上料。只提示，不拦截固化流程";
         }
         else
         {
-            ScanWarning = false;
+            ScanState = ScanConnected ? "Wait" : "Off";
             ScanText = ScanConnected ? _bindings.Prompt : "扫码枪未连接";
             // 未连接排查指引按接入方式给（Tcp=查网线/DTU；Serial=查转接线/COM 口）。
             bool tcpMode = _scannerOptions.NormMode == "Tcp";
@@ -1347,7 +1345,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     : "扫码枪未连接：检查 USB 转接线与 COM 口配置；服务每 3 秒后台自动重连，插回即恢复";
         }
 
-        // 3 秒错误浮层（扫错码提示）：只覆盖文字，不动点色/按钮状态。
+        // 3 秒错误浮层（扫错码提示）：只覆盖文字，不动状态色/按钮状态。
         if (_scanHintUntil > DateTime.Now)
             ScanText = _scanHintText;
     }

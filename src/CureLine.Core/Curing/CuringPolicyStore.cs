@@ -5,12 +5,13 @@
 //   ① Load/Save：策略库（多策略 + 激活名）JSON 读写（Newtonsoft、UTF-8 缩进）；
 //      文件不存在/损坏 → 回 null 并带出自愈原因（对齐点表 Store 的自愈语义，
 //      现场删了配置文件程序也不崩，策略窗重新保存即修复）。
-//   ② BuildDefaultBook：缺省策略库——一个"标准固化"策略（全局 120 分钟、
-//      门控关、报警开、常开、人工复位——光栅四项全按安全侧缺省）并激活。
-//      首次启动/配置丢失时兜底，现场第一次开机就能跑。
+//   ② BuildDefaultBook：缺省策略库——「自定义」激活（全局 24 小时=1440 分钟，
+//      光栅四项全按安全侧缺省）+ 5 个预置模板（标准/快速/深度/分层/特殊仓位
+//      示例）。首次启动/配置丢失时兜底，现场第一次开机就能跑。
 //
-// 怎么改：新增策略字段只动 CuringPolicy（JSON 自动跟随）；缺省时长如需
-//   调整改 BuildDefaultBook 一处。消费方：CureStation 主窗（自愈 + 热切换）、
+// 怎么改：新增策略字段只动 CuringPolicy（JSON 自动跟随）；缺省全局时长真源
+//   在 CuringPolicy.DefaultGlobalMinutes（24 小时），预置模板的示例时长如需
+//   调整改 BuildDefaultBook。消费方：CureStation 主窗（自愈 + 热切换）、
 //   工艺策略窗（增删改/激活/保存）。
 // =========================================================================
 
@@ -88,7 +89,7 @@ public static class CuringPolicyStore
         {
             new CuringPolicy
             {
-                Name = "自定义", GlobalMinutes = 120,
+                Name = "自定义", GlobalMinutes = CuringPolicy.DefaultGlobalMinutes,
                 IsPreset = false,
             },
             new CuringPolicy

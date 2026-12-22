@@ -14,8 +14,8 @@
 //   模板】（编辑内容**整体替换**写入套用目标并激活目标）；不能直接保存/
 //   激活/删除（预置是起点模板，保证出厂推荐永远能回溯）。
 //   自定义策略——全套（仅保存/激活/删除/新增）；**「自定义」恒存在**（唯一
-//   系统缺省策略）：删除一律拦 + 载入库缺它时自愈补回（缺省 120 分钟插队首，
-//   激活名失效时 ResolveActive 兜底回它，程控永不悬空）。
+//   系统缺省策略）：删除一律拦 + 载入库缺它时自愈补回（缺省 24 小时=1440 分钟
+//   插队首，激活名失效时 ResolveActive 兜底回它，程控永不悬空）。
 //   套用目标（V0.0.57）：预置选中时出现"套用目标"下拉，名单=全部非预置策略
 //   （自定义 + 用户自建），缺省选"自定义"（旧口径）；套用=落库目标 + 激活
 //   目标（ActiveName=目标名）。
@@ -807,7 +807,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
     {
         var book = CuringPolicyStore.Load() ?? CuringPolicyStore.BuildDefaultBook();
         // 自愈：「自定义」是系统缺省策略必须恒存在（用户拍板 V0.0.57）——老盘面
-        // 删过它/手工改 JSON 删过它，载入时补回缺省（全局 120 分钟），插队首与
+        // 删过它/手工改 JSON 删过它，载入时补回缺省（全局 24 小时=1440 分钟），插队首与
         // BuildDefaultBook 口径一致。只补内存不落盘：套用/保存时自然写回；幂等，
         // 缺了就补、在就不动（用户对"自定义"的参数修改不会被覆盖）。
         if (!book.Policies.Any(p => !p.IsPreset && string.Equals(
@@ -900,7 +900,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
                 : GrillSignalPolarity.BlockedOn,
             GrillResetMode = _editGrillResetMode,
         };
-        draft.GlobalMinutes = ParseOrError(EditGlobalMinutes, src?.GlobalMinutes ?? 120,
+        draft.GlobalMinutes = ParseOrError(EditGlobalMinutes, src?.GlobalMinutes ?? CuringPolicy.DefaultGlobalMinutes,
             "全局时长", draft.Name, errors);
         SetLevelDraft(draft, 1, EditLevel1Min, src, errors);
         SetLevelDraft(draft, 2, EditLevel2Min, src, errors);
@@ -1157,7 +1157,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         // 激活分支=草稿名（激活即生效新名）。仅保存分支的**改名跟随**（V0.0.57）：
         // 被改名策略恰是当前生效策略时，激活名同步换新名——否则激活名指向已
         // 不存在的旧名，重启 ResolveActive 兜底回队首（自愈的缺省「自定义」），
-        // 现场生效时长会凭空跳回 120。
+        // 现场生效时长会凭空跳回缺省 24 小时（1440 分钟）。
         book.ActiveName = activate
             ? draft.Name
             : string.Equals((SelectedPolicy.Name ?? "").Trim(), ActiveName.Trim(),

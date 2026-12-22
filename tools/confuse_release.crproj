@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CureLine 发版混淆配置（执行者 = tools\build.ps1 -Configuration Release -Pack）。
+
+  【防护组合与理由】
+    anti tamper  : 方法体加密 + 运行时完整性校验（改字节码即拒绝运行）——治"改 IL 绕授权"。
+    constants    : 字符串/常量加密（运行时解密）——二进制里搜不到"授权门禁"等明文，
+                   拉高 dnSpy 读码门槛。
+    ctrl flow    : 控制流打乱——反编译出的方法体难以人工还原。
+    anti ildasm  : 防 ILDasm 直接反汇编导出。
+    renamer：故意不启用（=全局关改名）。四条硬约束决定：
+      ① WPF XAML 绑定按属性名/类型名反射（Binding、x:Class、ResourceDictionary URI）；
+      ② Newtonsoft.Json 序列化/反序列化按属性名；
+      ③ 配置窗/策略/追溯报表测试与排障按名反射；
+      ④ 宿主对 kaleidoscope 子模块静态类的调用按名引用（子模块本身不混淆）。
+  【模块口径】.NET 8 的 exe 是原生 apphost（不含 IL），真正要混淆的是同名托管 DLL：
+    CureStation.dll / CimGateway.dll / CureLine.Core.dll（apphost exe 原样保留）。
+  【路径口径】baseDir / outputDir 相对仓库根（build.ps1 在仓库根执行 ConfuserEx）。
+  【冒烟红线】混淆产物必须先过 build.ps1 的启动冒烟才能作为发布件；anti tamper 若与
+    运行环境冲突（进程秒退），build.ps1 -NoAntiTamper 降级档重试。
+-->
+<project outputDir="..\out" baseDir="ConfuserEx\stage" xmlns="http://confuser.codeplex.com">
+  <rule pattern="true" preset="none" inherit="false">
+    <protection id="anti tamper" />
+    <protection id="constants" />
+    <protection id="ctrl flow" />
+    <protection id="anti ildasm" />
+  </rule>
+  <module path="CureStation.dll" />
+  <module path="CimGateway.dll" />
+  <module path="CureLine.Core.dll" />
+</project>

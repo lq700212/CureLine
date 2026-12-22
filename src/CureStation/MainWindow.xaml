@@ -40,7 +40,9 @@
         退出钮已删（系统 ✕ 与其走同一条退出链）；演示开启态靠下拉项强调色 +
         连接短词的"演示"字样提示；
       - 统计胶囊行（行 1）：HTML .g2-stat/.g1-stat 直译——五态白/玻璃胶囊
-        （空闲/计时中/待门控/待取件/占用报警）+ ⚡剩余最短虚线胶囊（格式"⚡码·剩X"，
+        （空闲/计时中/待门控/待取件/占用报警）+ 中间扫码引导胶囊（V0.0.120：
+        实底分色四态 ScanState + Geo.Scanner 图标 + 呼吸动效，Off 灰弱/Wait 蓝/
+        Product 黄/Warn 红）+ ⚡剩余最短虚线胶囊（格式"⚡码·剩X"，
         X 由 DurationUnit 按显示单位出：分钟"N分"/小时"X小时Y分·省零段"）；
       - 固化架分组（行 2 fill）：双架纵向堆两组职守不变（组标题条 grpbar=Brush.Ribbon*
         系列，单架 1 组无标题条；组内 10×3 UniformGrid 行优先）；
@@ -959,37 +961,96 @@
                     </StackPanel>
                 </Border>
             </StackPanel>
-            <!-- 扫码状态胶囊（P3.3 扫码工序，统计行中间 * 列）：点色四态
-                 （灰=未启用/未连接 · 绿=已连接待扫码 · 黄=已扫库位待产品码 ·
-                 红=有在架托盘未绑产品）；待产品码时右侧出【取消】。
-                 文案/提示由 VM RefreshScanState 唯一拼装。 -->
+            <!-- 扫码引导胶囊（P3.3 扫码工序，统计行中间 * 列；V0.0.120 醒目化）：
+                 实底分色四态 + 扫码图标 + 呼吸动效，ScanState 单口径（互斥值，
+                 单触发器无动画叠加竞态）——
+                 Off=灰弱（白/玻璃底灰字：未启用/未配置/未连接，不动）
+                 Wait=蓝实底白字（已连接待扫库位码，柔和呼吸）
+                 Product=黄实底深字（已扫库位待产品码，柔和呼吸，右侧出【取消】）
+                 Warn=红实底白字（在架托盘未绑产品，告警快呼吸）
+                 前景色（文字/图标）经 Border.Tag 传 Brush；文案/提示由 VM
+                 RefreshScanState 唯一拼装。 -->
             <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
-                    CornerRadius="18" Padding="11,4" Margin="8,0"
-                    Background="{DynamicResource Brush.StatBg}"
-                    BorderBrush="{DynamicResource Brush.StatBorder}" BorderThickness="1"
                     ToolTip="{Binding ScanTip, FallbackValue=扫码枪未启用}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="CornerRadius" Value="18"/>
+                        <Setter Property="Padding" Value="14,6"/>
+                        <Setter Property="Margin" Value="8,0"/>
+                        <Setter Property="BorderThickness" Value="1"/>
+                        <Setter Property="Opacity" Value="1"/>
+                        <!-- 缺省=Off 灰弱态（未启用/未配置/未连接）：与统计胶囊同款弱化 -->
+                        <Setter Property="Background" Value="{DynamicResource Brush.StatBg}"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource Brush.StatBorder}"/>
+                        <Setter Property="Tag" Value="{DynamicResource Brush.StatFg}"/>
+                        <Style.Triggers>
+                            <!-- Wait=蓝实底（已连接待扫库位码）：柔和呼吸 2.2s -->
+                            <DataTrigger Binding="{Binding ScanState, FallbackValue=Off}" Value="Wait">
+                                <Setter Property="Background" Value="{DynamicResource Brush.ScanPillWaitBg}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource Brush.ScanPillWaitBg}"/>
+                                <Setter Property="Tag" Value="{DynamicResource Brush.ScanPillWaitFg}"/>
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="ScanWaitPulse">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                             From="1" To="0.78" AutoReverse="True"
+                                                             RepeatBehavior="Forever" Duration="0:0:2.2"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="ScanWaitPulse"/>
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                            <!-- Product=黄实底（已扫库位待产品码）：柔和呼吸 2.2s -->
+                            <DataTrigger Binding="{Binding ScanState, FallbackValue=Off}" Value="Product">
+                                <Setter Property="Background" Value="{DynamicResource Brush.ScanPillProductBg}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource Brush.ScanPillProductBg}"/>
+                                <Setter Property="Tag" Value="{DynamicResource Brush.ScanPillProductFg}"/>
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="ScanProductPulse">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                             From="1" To="0.78" AutoReverse="True"
+                                                             RepeatBehavior="Forever" Duration="0:0:2.2"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="ScanProductPulse"/>
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                            <!-- Warn=红实底（在架托盘未绑产品）：告警快呼吸 1.0s -->
+                            <DataTrigger Binding="{Binding ScanState, FallbackValue=Off}" Value="Warn">
+                                <Setter Property="Background" Value="{DynamicResource Brush.ScanPillWarnBg}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource Brush.ScanPillWarnBg}"/>
+                                <Setter Property="Tag" Value="{DynamicResource Brush.ScanPillWarnFg}"/>
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="ScanWarnPulse">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                             From="1" To="0.6" AutoReverse="True"
+                                                             RepeatBehavior="Forever" Duration="0:0:1.0"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="ScanWarnPulse"/>
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <StackPanel Orientation="Horizontal">
-                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0">
-                        <Ellipse.Style>
-                            <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="{DynamicResource Brush.StateIdle}"/>
-                                <Style.Triggers>
-                                    <!-- 顺序即优先级（后写的覆盖前面的）：绿 < 黄 < 红 -->
-                                    <DataTrigger Binding="{Binding ScanConnected, FallbackValue=False}" Value="True">
-                                        <Setter Property="Fill" Value="{DynamicResource Brush.StateGreen}"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding ScanWaitingProduct, FallbackValue=False}" Value="True">
-                                        <Setter Property="Fill" Value="{DynamicResource Brush.StateYellow}"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding ScanWarning, FallbackValue=False}" Value="True">
-                                        <Setter Property="Fill" Value="{DynamicResource Brush.StateRed}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Ellipse.Style>
-                    </Ellipse>
-                    <TextBlock Text="{Binding ScanText, FallbackValue=扫码枪未启用}" FontSize="11.5"
-                               Foreground="{DynamicResource Brush.StatFg}" VerticalAlignment="Center"/>
+                    <!-- 扫码图标（Geo.Scanner=扫描框+条码竖线）：描边线稿随前景色联动 -->
+                    <Path Data="{StaticResource Geo.Scanner}" Width="15" Height="15" Stretch="Uniform"
+                          Stroke="{Binding Tag, RelativeSource={RelativeSource AncestorType=Border}}"
+                          StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                    <TextBlock Text="{Binding ScanText, FallbackValue=扫码枪未启用}"
+                               FontSize="13" FontWeight="SemiBold"
+                               Foreground="{Binding Tag, RelativeSource={RelativeSource AncestorType=Border}}"
+                               VerticalAlignment="Center"/>
                     <!-- 【取消】只在"已扫库位待产品码"时出现（浅底窗用 FreshButton 系） -->
                     <Button Content="取消" Command="{Binding CancelScanCommand}"
                             Margin="8,0,0,0" Padding="7,1" FontSize="10.5">
@@ -997,7 +1058,7 @@
                             <Style TargetType="Button" BasedOn="{StaticResource FreshButton}">
                                 <Setter Property="Visibility" Value="Collapsed"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ScanWaitingProduct, FallbackValue=False}" Value="True">
+                                    <DataTrigger Binding="{Binding ScanState, FallbackValue=Off}" Value="Product">
                                         <Setter Property="Visibility" Value="Visible"/>
                                     </DataTrigger>
                                 </Style.Triggers>

@@ -20,9 +20,15 @@
       4. 按 -Configuration 构建主解决方案 CureLine.slnx；
       5. 默认跑全量测试（-SkipTests 可跳过；Release 打包不建议跳过）；
       6. Release 断言：所有产物里的 Kaleidoscope.dll 必须不含 KX_DEV_LICENSE（否则报错退出）；
-      7. -Pack 时组装发布包 out\CureLine_V<版本>_<日期>\{CureStation,CimGateway}
+      7. -Pack 时用 ConfuserEx 混淆宿主托管程序集（CureStation.dll / CimGateway.dll /
+         CureLine.Core.dll；配置见 tools\confuse_release.crproj：anti tamper + constants +
+         ctrl flow + anti ildasm，rename 全局关闭以保 WPF 绑定/JSON/反射按名）；
+         ConfuserEx 二进制不入库（tools\ConfuserEx 已 gitignore），缺失时自动按镜像下载；
+      8. -Pack 时对混淆产物做启动冒烟（演示模式直达主窗，覆盖 WPF BAML + Core 装载），
+         冒烟失败即中止，不发未验证的包；
+      9. -Pack 时组装发布包 out\CureLine_V<版本>_<日期>\{CureStation,CimGateway}
          （白名单拷贝：exe/dll/json + runtimes + config.sample.ini；pdb/运行态/机密一律不带），
-         并对包内 Kaleidoscope.dll 再做一次兜底断言。
+         宿主 DLL 替换为混淆产物并逐字节比对断言，对包内 Kaleidoscope.dll 再做一次兜底断言。
 
 .PARAMETER Configuration
     Debug（默认，开发自测，子模块含开发授权兜底）或 Release（发布，兜底整段剔除）。
@@ -36,13 +42,17 @@
 .PARAMETER Version
     发布包版本号（如 V0.0.111）。留空则从 CHANGELOG.md 最新版本标题自动解析。
 
+.PARAMETER NoAntiTamper
+    混淆降级档：从运行配置剔除 anti tamper（保留 constants/ctrl flow/anti ildasm）。
+    仅当混淆版启动冒烟因 anti tamper 与运行环境冲突而失败时使用；发版默认全开。
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\build.ps1
     开发自测：Debug 构建 + 全量测试。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release -Pack
-    正式发版：子模块 Release + 主程序 Release + 测试 + 无兜底断言 + 打包。
+    正式发版：子模块 Release + 主程序 Release + 测试 + 无兜底断言 + 混淆 + 冒烟 + 打包。
 #>
 [CmdletBinding()]
 param(
@@ -53,7 +63,9 @@ param(
 
     [switch]$Pack,
 
-    [string]$Version = ''
+    [string]$Version = '',
+
+    [switch]$NoAntiTamper
 )
 
 $ErrorActionPreference = 'Stop'
@@ -117,6 +129,213 @@ function Test-CleanOfDevLicense([string]$path) {
     return $true
 }
 
+# ---------------------------------------------------------------- 混淆（ConfuserEx）
+<#
+    为什么发版必须混淆：宿主 DLL 里是完整业务逻辑与授权接线（LicenseHost），不混淆等于
+    源码裸奔。防护组合与子模块 kaleidoscope 发版链同一套口径（anti tamper/constants/
+    ctrl flow/anti ildasm，rename 全局关闭——WPF 绑定、Newtonsoft.Json、测试反射全按名）。
+    【模块口径】.NET 8 的 exe 是原生 apphost（不含 IL），真正混淆的是同名托管 DLL：
+      CureStation.dll / CimGateway.dll / CureLine.Core.dll；apphost exe 原样保留。
+    【probe】ConfuserEx 是 .NET Framework 程序，解析 net8 引用需要把 .NET 8 运行时
+      程序集（Microsoft.NETCore.App 8.x + Microsoft.WindowsDesktop.App 8.x）铺进 stage。
+#>
+function Ensure-ConfuserEx([string]$confuserDir) {
+    $cli = Join-Path $confuserDir 'Confuser.CLI.exe'
+    if (Test-Path $cli) { return $cli }
+    Write-Host '  未找到 ConfuserEx，自动下载 v1.6.0（镜像优先，直连兜底）...' -ForegroundColor Yellow
+    New-Item -ItemType Directory -Force -Path $confuserDir | Out-Null
+    $zip = Join-Path $confuserDir 'ConfuserEx.zip'
+    $urls = @(
+        'https://gh-proxy.com/https://github.com/mkaring/ConfuserEx/releases/download/v1.6.0/ConfuserEx.zip',
+        'https://github.com/mkaring/ConfuserEx/releases/download/v1.6.0/ConfuserEx.zip'
+    )
+    $got = $false
+    foreach ($u in $urls) {
+        try {
+            Invoke-WebRequest -Uri $u -OutFile $zip -UseBasicParsing -TimeoutSec 120
+            if ((Test-Path $zip) -and (Get-Item $zip).Length -gt 100000) { $got = $true; break }
+        } catch {
+            Write-Host ("  下载失败：" + $u + " → " + $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+    if (-not $got) {
+        Fail '无法下载 ConfuserEx：请手工下载 v1.6.0 的 ConfuserEx.zip 并解压到 tools\ConfuserEx\（见 AGENTS.md）'
+    }
+    Expand-Archive -Path $zip -DestinationPath $confuserDir -Force
+    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path $cli)) { Fail ('ConfuserEx 解压后仍未找到：' + $cli) }
+    return $cli
+}
+
+function Get-Net8RuntimeDirs {
+    $shared = Join-Path $env:ProgramFiles 'dotnet\shared'
+    if (-not (Test-Path $shared)) { $shared = 'C:\Program Files\dotnet\shared' }
+    $dirs = @()
+    foreach ($name in 'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App') {
+        $base = Join-Path $shared $name
+        $hit = Get-ChildItem $base -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^8\.' } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+        if (-not $hit) { Fail ("未找到 .NET 8 运行时目录：" + $base + "\8.*（ConfuserEx 解析 net8 依赖需要，请安装 .NET 8 桌面运行时）") }
+        $dirs += $hit.FullName
+    }
+    return $dirs
+}
+
+# UTF-16LE 字面量出现次数（双奇偶偏移各扫一遍，防 #US 堆起点奇偶漏检）
+function Count-Utf16([string]$file, [string]$needle) {
+    $bytes = [IO.File]::ReadAllBytes($file)
+    $count = 0
+    foreach ($off in 0, 1) {
+        if ($bytes.Length -le $off) { continue }
+        $text = [Text.Encoding]::Unicode.GetString($bytes, $off, $bytes.Length - $off)
+        $idx = $text.IndexOf($needle)
+        while ($idx -ge 0) { $count++; $idx = $text.IndexOf($needle, $idx + 1) }
+    }
+    return $count
+}
+
+function Invoke-Obfuscation {
+    $confuserDir = Join-Path $repoRoot 'tools\ConfuserEx'
+    $cli = Ensure-ConfuserEx $confuserDir
+    $stage = Join-Path $confuserDir 'stage'
+    $outDir = Join-Path $confuserDir 'out'
+    Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $outDir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+    $stationOut = Join-Path $repoRoot ("src\CureStation\bin\$Configuration\net8.0-windows")
+    $gatewayOut = Join-Path $repoRoot ("src\CimGateway\bin\$Configuration\net8.0-windows")
+    if (-not (Test-Path $stationOut)) { Fail "输出目录不存在：$stationOut" }
+    if (-not (Test-Path $gatewayOut)) { Fail "输出目录不存在：$gatewayOut" }
+
+    # 依赖 + 三个待混淆模块（CureStation 输出已含 CureLine.Core.dll 与全部第三方依赖）
+    Get-ChildItem $stationOut -File | Where-Object { $_.Extension -in '.dll', '.json' } | Copy-Item -Destination $stage -Force
+    Copy-Item (Join-Path $gatewayOut 'CimGateway.dll') $stage -Force
+    Copy-Item (Join-Path $gatewayOut 'CimGateway.runtimeconfig.json') $stage -Force
+    # 两程序各自目录里的 CureLine.Core.dll 必须是同一份（同一次构建的共享库）
+    $coreA = (Get-FileHash (Join-Path $stationOut 'CureLine.Core.dll')).Hash
+    $coreB = (Get-FileHash (Join-Path $gatewayOut 'CureLine.Core.dll')).Hash
+    if ($coreA -ne $coreB) { Fail 'CureStation 与 CimGateway 输出里的 CureLine.Core.dll 不一致——请先全量重建' }
+
+    # .NET 8 运行时程序集铺进 stage 作 probe（ConfuserEx 是 net472 程序，GAC 里没有 net8 框架）
+    foreach ($dir in (Get-Net8RuntimeDirs)) {
+        Get-ChildItem $dir -File -Filter '*.dll' | Copy-Item -Destination $stage -Force
+    }
+
+    $crproj = Join-Path $repoRoot 'tools\confuse_release.crproj'
+    $crprojRun = $crproj
+    if ($NoAntiTamper) {
+        $crprojRun = Join-Path $env:TEMP 'cureline_confuse_notamper.crproj'
+        $xml = [IO.File]::ReadAllText($crproj)
+        $xml = $xml.Replace('    <protection id="anti tamper" />' + "`r`n", '').Replace('    <protection id="anti tamper" />' + "`n", '')
+        [IO.File]::WriteAllText($crprojRun, $xml, (New-Object Text.UTF8Encoding($false)))
+        Write-Host '  -NoAntiTamper：已从运行配置剔除 anti tamper（降级档）' -ForegroundColor Yellow
+    }
+
+    Push-Location $repoRoot
+    try {
+        & $cli -n $crprojRun 2>&1 | Select-String -Pattern 'error|Finished|FAILED' | ForEach-Object { Write-Host ("  " + $_) }
+        $code = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    if ($code -ne 0) { Fail "ConfuserEx 执行失败（exit=$code）" }
+
+    foreach ($f in 'CureStation.dll', 'CimGateway.dll', 'CureLine.Core.dll') {
+        $p = Join-Path $outDir $f
+        if (-not (Test-Path $p)) { Fail "ConfuserEx 混淆失败：缺少产物 $p" }
+    }
+    $sizes = @('CureStation.dll', 'CimGateway.dll', 'CureLine.Core.dll') | ForEach-Object {
+        $o = (Get-Item (Join-Path $outDir $_)).Length
+        $n = (Get-Item (Join-Path $stage $_)).Length
+        "$_ $n→$o"
+    }
+    Write-Ok ('混淆产物：' + ($sizes -join '；'))
+
+    # 明文验证（constants 加密生效性）：C# 字面量在混淆版二进制里应消失
+    $checks = @(
+        @('CureStation.dll', '软件授权'),
+        @('CureStation.dll', '光栅报警'),
+        @('CureLine.Core.dll', '固化时间'),
+        @('CimGateway.dll', '软件授权')
+    )
+    $hit = 0; $total = 0
+    foreach ($c in $checks) {
+        $a = Count-Utf16 (Join-Path $stage $c[0]) $c[1]
+        $b = Count-Utf16 (Join-Path $outDir $c[0]) $c[1]
+        if ($a -gt 0) {
+            $total++
+            if ($b -eq 0) { $hit++ }
+            else { Write-Host ("  [WARN] 明文未加密：「" + $c[1] + "」" + $c[0] + " 原版=" + $a + " 混淆版=" + $b) -ForegroundColor Yellow }
+        }
+    }
+    if ($total -eq 0) { Write-Host '  [INFO] 明文字面量抽查清单已过期（原版均未命中），跳过验证' -ForegroundColor Yellow }
+    else { Write-Ok ("明文验证：" + $hit + "/" + $total + " 个原版字面量在混淆版消失") }
+}
+
+function Invoke-ObfuscatedSmoke {
+    $confuserDir = Join-Path $repoRoot 'tools\ConfuserEx'
+    $outDir = Join-Path $confuserDir 'out'
+    $smokeRoot = Join-Path $confuserDir 'smoke'
+    Remove-Item $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
+    $expect = @{ CureStation = '固化程控'; CimGateway = 'CIM' }
+    foreach ($prog in 'CureStation', 'CimGateway') {
+        $src = Join-Path $repoRoot ("src\$prog\bin\$Configuration\net8.0-windows")
+        $dst = Join-Path $smokeRoot $prog
+        New-Item -ItemType Directory -Force -Path $dst | Out-Null
+        Get-ChildItem $src -File | Where-Object { $_.Extension -in '.exe', '.dll', '.json' } | Copy-Item -Destination $dst -Force
+        $rt = Join-Path $src 'runtimes'
+        if (Test-Path $rt) { Copy-Item $rt $dst -Recurse -Force }
+        # 演示模式（Simulate=1）免激活直达主窗：以 config.sample.ini 为底改 Simulate=1
+        # （键齐全不触发 ini 自愈；点表文件不存在时首启会弹一次"配置自愈"模态窗并
+        #  已把缺省点表落盘——冒烟会自动二次启动，见下）
+        New-Item -ItemType Directory -Force -Path (Join-Path $dst 'config') | Out-Null
+        $iniText = [IO.File]::ReadAllText((Join-Path $repoRoot 'config.sample.ini'))
+        $iniText = [regex]::Replace($iniText, '(?m)^Simulate=0\s*$', 'Simulate=1')
+        [IO.File]::WriteAllText((Join-Path $dst 'config\config.ini'), $iniText, (New-Object Text.UTF8Encoding($false)))
+        # 替换为混淆产物（apphost exe 原样保留）
+        Copy-Item (Join-Path $outDir "$prog.dll") $dst -Force
+        Copy-Item (Join-Path $outDir 'CureLine.Core.dll') $dst -Force
+
+        $exe = Join-Path $dst "$prog.exe"
+        Get-Process -Name $prog -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 300
+
+        # 起一次进程并轮询主窗标题：命中期望标题 / 出现"配置自愈"弹窗即返回（后者由调用方二次启动）
+        $waitMain = {
+            param([string]$exePath, [string]$workDir, [string]$expectTitle, [int]$seconds)
+            $p = Start-Process $exePath -PassThru -WorkingDirectory $workDir
+            $ok = $false; $alive = $true; $title = ''
+            $deadline = (Get-Date).AddSeconds($seconds)
+            while ((Get-Date) -lt $deadline) {
+                Start-Sleep -Milliseconds 600
+                $a = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+                if (-not $a) { $alive = $false; break }
+                try { $a.Refresh(); $title = $a.MainWindowTitle } catch { }
+                if ($title) {
+                    if ($title.Contains($expectTitle)) { $ok = $true; break }
+                    if ($title.Contains('配置自愈')) { break }
+                }
+            }
+            if ($alive -and -not $ok) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            return @{ Ok = $ok; Alive = $alive; Title = $title; ProcId = $p.Id }
+        }
+
+        $r = & $waitMain $exe $dst $expect[$prog] 30
+        if (-not $r.Ok -and $r.Alive) {
+            Write-Host ("  $prog 首次启动停在 [" + $r.Title + "]（首启点表自愈弹窗，点表已落盘），二次启动验证主窗...") -ForegroundColor Yellow
+            Start-Sleep -Milliseconds 600
+            $r = & $waitMain $exe $dst $expect[$prog] 30
+        }
+        if ($r.Ok) { Stop-Process -Id $r.ProcId -Force -ErrorAction SilentlyContinue }
+        if (-not $r.Ok) {
+            Fail ("混淆版冒烟失败：" + $prog + "（alive=" + $r.Alive + "，标题=[" + $r.Title + "]）——可试 -NoAntiTamper 降级档重跑")
+        }
+        Write-Ok ("$prog 冒烟通过（主窗：" + $r.Title + "）")
+    }
+}
+
 # ---------------------------------------------------------------- 0. 前置信息
 Write-Host ''
 Write-Host 'CureLine 构建脚本' -ForegroundColor White
@@ -124,13 +343,18 @@ Write-Host ("  仓库：" + $repoRoot)
 Write-Host ("  配置：" + $Configuration)
 Write-Host ("  测试：" + $(if ($SkipTests) { '跳过（-SkipTests）' } else { '跑全量' }))
 Write-Host ("  打包：" + $(if ($Pack) { '是' } else { '否' }))
+if ($Pack) {
+    Write-Host ("  混淆：" + $(if ($NoAntiTamper) { 'anti tamper 关闭（降级档）' } else { '全开（anti tamper/constants/ctrl flow/anti ildasm）' }))
+} else {
+    Write-Host '  混淆：随 -Pack 执行'
+}
 
 if ($Pack -and $Configuration -ne 'Release') {
     Fail '打包必须用 -Configuration Release：Debug 包含开发自动授权兜底，禁止外发'
 }
 
 # ---------------------------------------------------------------- 1. MSBuild
-Write-Step '1/7 探测 MSBuild'
+Write-Step '1/9 探测 MSBuild'
 $msbuild = Find-MSBuild
 if (-not $msbuild) {
     Fail '未找到 MSBuild.exe。请安装 Visual Studio（含 .NET 桌面开发工作负载），或在 Developer Command Prompt 里运行本脚本。'
@@ -138,7 +362,7 @@ if (-not $msbuild) {
 Write-Ok $msbuild
 
 # ---------------------------------------------------------------- 2. 子模块主库
-Write-Step ("2/7 构建子模块 Kaleidoscope（net472，" + $Configuration + "）")
+Write-Step ("2/9 构建子模块 Kaleidoscope（net472，" + $Configuration + "）")
 $subProj = Join-Path $repoRoot 'extern\kaleidoscope\Kaleidoscope\Kaleidoscope.csproj'
 & $msbuild $subProj "/p:Configuration=$Configuration" /p:Platform=AnyCPU /t:Build /nologo /v:m
 if ($LASTEXITCODE -ne 0) { Fail "子模块主库构建失败（exit=$LASTEXITCODE）" }
@@ -147,20 +371,20 @@ if (-not (Test-Path $subDll)) { Fail "子模块主库产物缺失：$subDll" }
 Write-Ok ("产出 " + $subDll)
 
 # ---------------------------------------------------------------- 3. 子模块 UI
-Write-Step ("3/7 构建子模块 Kaleidoscope.UI（net8.0-windows，" + $Configuration + "）")
+Write-Step ("3/9 构建子模块 Kaleidoscope.UI（net8.0-windows，" + $Configuration + "）")
 $uiProj = Join-Path $repoRoot 'extern\kaleidoscope\Kaleidoscope.UI\WPF\Kaleidoscope.UI.csproj'
 dotnet build $uiProj -c $Configuration --nologo
 if ($LASTEXITCODE -ne 0) { Fail "子模块 UI 库构建失败（exit=$LASTEXITCODE）" }
 Write-Ok ('产出 ' + (Join-Path $repoRoot ("extern\kaleidoscope\Kaleidoscope.UI\WPF\bin\$Configuration\net8.0-windows\Kaleidoscope.UI.dll")))
 
 # ---------------------------------------------------------------- 4. 主解决方案
-Write-Step ("4/7 构建主解决方案 CureLine.slnx（" + $Configuration + "）")
+Write-Step ("4/9 构建主解决方案 CureLine.slnx（" + $Configuration + "）")
 dotnet build (Join-Path $repoRoot 'CureLine.slnx') -c $Configuration --nologo
 if ($LASTEXITCODE -ne 0) { Fail "主解决方案构建失败（exit=$LASTEXITCODE）" }
 Write-Ok '主解决方案构建通过'
 
 # ---------------------------------------------------------------- 5. 测试
-Write-Step ("5/7 全量测试（" + $Configuration + "）")
+Write-Step ("5/9 全量测试（" + $Configuration + "）")
 if ($SkipTests) {
     Write-Host '  [SKIP] 已指定 -SkipTests' -ForegroundColor Yellow
     if ($Pack) { Write-Host '  [WARN] 打包前跳过测试，请自行确认改动风险' -ForegroundColor Yellow }
@@ -171,7 +395,7 @@ if ($SkipTests) {
 }
 
 # ---------------------------------------------------------------- 6. Release 无兜底断言
-Write-Step '6/7 发布红线断言（Kaleidoscope.dll 不得含 KX_DEV_LICENSE）'
+Write-Step '6/9 发布红线断言（Kaleidoscope.dll 不得含 KX_DEV_LICENSE）'
 $probeTargets = @(
     $subDll,
     (Join-Path $repoRoot ("src\CureStation\bin\$Configuration\net8.0-windows\Kaleidoscope.dll")),
@@ -190,9 +414,22 @@ foreach ($t in $probeTargets) {
     }
 }
 
-# ---------------------------------------------------------------- 7. 打包
+# ---------------------------------------------------------------- 7. 混淆 + 8. 冒烟（仅 -Pack）
 if ($Pack) {
-    Write-Step '7/7 组装发布包'
+    Write-Step '7/9 混淆宿主托管程序集（ConfuserEx：anti tamper/constants/ctrl flow/anti ildasm）'
+    Invoke-Obfuscation
+    Write-Step '8/9 混淆版启动冒烟（演示模式直达主窗）'
+    Invoke-ObfuscatedSmoke
+} else {
+    Write-Step '7/9 混淆'
+    Write-Host '  [SKIP] 未指定 -Pack（发版必做：-Pack 时自动混淆）' -ForegroundColor Yellow
+    Write-Step '8/9 混淆版启动冒烟'
+    Write-Host '  [SKIP] 未指定 -Pack' -ForegroundColor Yellow
+}
+
+# ---------------------------------------------------------------- 9. 打包
+if ($Pack) {
+    Write-Step '9/9 组装发布包'
 
     # 版本号：优先参数，否则从 CHANGELOG 最新版本标题解析
     if (-not $Version) {
@@ -221,6 +458,16 @@ if ($Pack) {
         if (Test-Path $rt) { Copy-Item $rt $dst -Recurse -Force }
         # 配置样例（现场首启自愈依赖它，缺了起不来）
         Copy-Item (Join-Path $repoRoot 'config.sample.ini') $dst -Force
+        # 宿主托管程序集替换为混淆产物（apphost exe 原样；pdb 白名单天然不带）
+        $obfOut = Join-Path $repoRoot 'tools\ConfuserEx\out'
+        Copy-Item (Join-Path $obfOut "$prog.dll") $dst -Force
+        Copy-Item (Join-Path $obfOut 'CureLine.Core.dll') $dst -Force
+        # 混淆自检：包内宿主 DLL 必须与混淆产物逐字节一致（防误发未混淆版）
+        foreach ($of in @("$prog.dll", 'CureLine.Core.dll')) {
+            if ((Get-FileHash (Join-Path $dst $of)).Hash -ne (Get-FileHash (Join-Path $obfOut $of)).Hash) {
+                Fail "包内 $of 与混淆产物不一致：$dst\$of"
+            }
+        }
 
         # 包内二次断言：扫全部 DLL（不只 Kaleidoscope——宿主侧将来若误引 Debug-only
         # 成员，字符串同样会进产品 DLL，这里一并拦住）
@@ -243,7 +490,7 @@ if ($Pack) {
     Write-Host ''
     Write-Host ("发布包：" + $packRoot) -ForegroundColor Green
 } else {
-    Write-Step '7/7 打包'
+    Write-Step '9/9 打包'
     Write-Host '  [SKIP] 未指定 -Pack（正式发版请加 -Configuration Release -Pack）' -ForegroundColor Yellow
 }
 

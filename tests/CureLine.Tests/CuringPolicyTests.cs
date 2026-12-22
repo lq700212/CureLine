@@ -209,4 +209,20 @@ public class CuringPolicyTests
         Assert.Null(CuringPolicyStore.Load(reasons: reasons));
         Assert.Contains(reasons, r => r.Contains("损坏"));
     }
+
+    // ---------- 缺省策略库（2026-12-22 用户拍板：「自定义」缺省 24 小时） ----------
+
+    [Fact]
+    public void DefaultBook_CustomIs24Hours_PresetsKeepExamples()
+    {
+        var book = CuringPolicyStore.BuildDefaultBook();
+        Assert.Equal("自定义", book.ActiveName);
+        var custom = book.Policies.First(p => p.Name == "自定义" && !p.IsPreset);
+        Assert.Equal(1440, custom.GlobalMinutes);              // 24 小时 = 1440 分钟
+        Assert.Equal(1440, new CuringPolicy().GlobalMinutes);  // 属性缺省同口径
+        Assert.Equal(1440, CuringPolicy.DefaultGlobalMinutes);
+        // 预置模板仍按示例值（用户只改「自定义」缺省，预置模板不动）
+        Assert.Equal(120, book.Policies.First(p => p.Name == "标准固化").GlobalMinutes);
+        Assert.Equal(60, book.Policies.First(p => p.Name == "快速固化").GlobalMinutes);
+    }
 }

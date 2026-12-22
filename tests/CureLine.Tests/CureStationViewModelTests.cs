@@ -1152,6 +1152,7 @@ public class CureStationViewModelTests
         Assert.Contains(fake.Calls, c => c == "ShowScannerConfig");
         Assert.Contains(fake.Calls, c => c.Contains("扫码枪配置已保存并生效"));
         Assert.Equal("扫码：未启用", vm.ScanText);
+        Assert.Equal("Off", vm.ScanState);   // 未启用=灰弱态（V0.0.120 视觉四态单口径）
     }
 
     // ---------- 日志悬浮窗 + 主题切换（方案 D · 双主题，2026-10-29） ----------
@@ -2125,11 +2126,11 @@ public class CureStationViewModelTests
 
         var vm = new CureStation.ViewModels.CuringPolicyViewModel(fake);
 
-        // 「自定义」补回队首（与 BuildDefaultBook 口径一致），缺省全局 120、非预置
+        // 「自定义」补回队首（与 BuildDefaultBook 口径一致），缺省全局 24 小时=1440 分钟、非预置
         Assert.Contains(vm.Policies, p => p.Name == "自定义" && !p.IsPreset);
         var healed = vm.Policies.First(p => p.Name == "自定义");
         Assert.False(healed.IsPreset);
-        Assert.Equal(120, healed.GlobalMinutes);
+        Assert.Equal(1440, healed.GlobalMinutes);
         Assert.Equal("自定义", vm.Policies[0].Name);   // 队首——激活名失效时 ResolveActive 兜底回它
         // 套用目标名单也含「自定义」（恒可落点），选中维持原激活策略
         Assert.Contains("自定义", vm.ApplyTargets);
@@ -2180,8 +2181,8 @@ public class CureStationViewModelTests
         Assert.False(vm.CloseDialog);
         Assert.Contains(fake.Calls, c => c.Contains("数字格式"));
         var loaded = CuringPolicyStore.Load();
-        // 被拦后自定义保持缺省值 120（编辑错误未污染既有自定义策略）
-        Assert.Equal(120, loaded!.Policies.First(p => p.Name == "自定义" && !p.IsPreset).GlobalMinutes);
+        // 被拦后自定义保持缺省值 1440（24 小时；编辑错误未污染既有自定义策略）
+        Assert.Equal(1440, loaded!.Policies.First(p => p.Name == "自定义" && !p.IsPreset).GlobalMinutes);
     }
 
     [Fact]
@@ -2215,7 +2216,7 @@ public class CureStationViewModelTests
         Assert.Equal(75, target.GlobalMinutes);            // 参数落到用户自建策略
         Assert.False(target.IsPreset);
         var custom = loaded!.Policies.First(p => p.Name == "自定义");
-        Assert.Equal(120, custom.GlobalMinutes);           // 「自定义」不被牵动
+        Assert.Equal(1440, custom.GlobalMinutes);          // 「自定义」不被牵动
         Assert.Equal(60, loaded!.Policies.First(p => p.Name == "快速固化").GlobalMinutes);
         Assert.Equal("产线A工艺", vm.SelectedPolicy!.Name);
         Assert.Equal("产线A工艺", vm.ActiveName);
@@ -2285,7 +2286,7 @@ public class CureStationViewModelTests
         Assert.Equal("自定义", vm.ActiveName);   // 缺省库生效策略
 
         // 把生效中的「自定义」改名"老配方"（仅保存）——激活名必须跟随，
-        // 否则激活名指向已不存在的旧名，重启兜底回缺省 120、现场时长凭空变。
+        // 否则激活名指向已不存在的旧名，重启兜底回缺省 24 小时、现场时长凭空变。
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "自定义");
         vm.EditName = "老配方";
 
@@ -2295,7 +2296,7 @@ public class CureStationViewModelTests
         var loaded = CuringPolicyStore.Load();
         Assert.Equal("老配方", loaded!.ActiveName);
         Assert.Equal("老配方", vm.ActiveName);
-        Assert.Equal(120, loaded!.Policies.First(p => p.Name == "老配方").GlobalMinutes);
+        Assert.Equal(1440, loaded!.Policies.First(p => p.Name == "老配方").GlobalMinutes);
         // 重开窗：自愈补回缺省「自定义」+ 生效策略（老配方）缺省选中
         var reopened = new CureStation.ViewModels.CuringPolicyViewModel(fake);
         Assert.Contains(reopened.Policies, p => p.Name == "自定义" && !p.IsPreset);
@@ -2371,10 +2372,10 @@ public class CureStationViewModelTests
         var fake = new FakeCureDialogService();
         var vm = new CureStation.ViewModels.CuringPolicyViewModel(fake);
 
-        // 缺省库自定义 120：30 格全 120（Orange 档）
+        // 缺省库自定义 1440（24 小时）：30 格全 1440（Red 档）
         Assert.Equal(30, vm.SlotPreviewItems.Count);
-        Assert.All(vm.SlotPreviewItems, i => Assert.Equal(120, i.Minutes));
-        Assert.All(vm.SlotPreviewItems, i => Assert.Equal("Orange", i.Tier));
+        Assert.All(vm.SlotPreviewItems, i => Assert.Equal(1440, i.Minutes));
+        Assert.All(vm.SlotPreviewItems, i => Assert.Equal("Red", i.Tier));
 
         // 改全局时长 → 全格跟随（30 分钟落 Green 档：<60）
         vm.EditGlobalMinutes = "30";
@@ -2396,15 +2397,15 @@ public class CureStationViewModelTests
         Assert.Equal(45, vm.SlotPreviewItems.First(i => i.Rack == 3 && i.Level == 2).Minutes);
         Assert.All(vm.SlotPreviewItems.Where(i => i.Level == 2 && i.Rack != 3), i => Assert.Equal(30, i.Minutes));
 
-        // 数字错兜底照画：全局回落原选中值 120，但层1 覆盖 10 与仓位 3-2=45 仍生效
+        // 数字错兜底照画：全局回落原选中值 1440，但层1 覆盖 10 与仓位 3-2=45 仍生效
         vm.EditGlobalMinutes = "abc";
         Assert.All(vm.SlotPreviewItems.Where(i => i.Level == 1), i => Assert.Equal(10, i.Minutes));
-        Assert.All(vm.SlotPreviewItems.Where(i => i.Level == 2 && i.Rack != 3), i => Assert.Equal(120, i.Minutes));
+        Assert.All(vm.SlotPreviewItems.Where(i => i.Level == 2 && i.Rack != 3), i => Assert.Equal(1440, i.Minutes));
         Assert.Equal(45, vm.SlotPreviewItems.First(i => i.Rack == 3 && i.Level == 2).Minutes);
 
         // 清空仓位行 → 该格回落层/全局
         vm.SlotRows.Clear();
-        Assert.Equal(120, vm.SlotPreviewItems.First(i => i.Rack == 3 && i.Level == 2).Minutes);
+        Assert.Equal(1440, vm.SlotPreviewItems.First(i => i.Rack == 3 && i.Level == 2).Minutes);
     }
 
     [Fact]
@@ -2435,23 +2436,23 @@ public class CureStationViewModelTests
         var vm = new CureStation.ViewModels.CuringPolicyViewModel(fake);
         vm.ReplaceSelection(new[] { Cell(vm, 1, 1) });
 
-        // 分：编辑区保持分钟字面
+        // 分：编辑区保持分钟字面（缺省自定义 1440 分钟=24 小时）
         Assert.Equal(CureStation.ViewModels.PolicyTimeUnit.Minutes, vm.TimeUnit);
         Assert.Equal("分", vm.TimeUnitSuffix);
-        Assert.Equal("120", vm.EditGlobalMinutes);
-        Assert.Equal("120", Cell(vm, 1, 1).MinutesText);
-        Assert.Contains("当前 120 分", vm.SelectionSummaryText);
+        Assert.Equal("1440", vm.EditGlobalMinutes);
+        Assert.Equal("1440", Cell(vm, 1, 1).MinutesText);
+        Assert.Contains("当前 1440 分", vm.SelectionSummaryText);
         Assert.Equal("跟随层/全局：< 60 分钟", vm.LegendGreenText);
         Assert.Equal("每层覆盖（分钟，空=用全局）", vm.LevelHeaderText);
         Assert.Contains("分钟", vm.GlobalMinutesToolTip);
         Assert.Equal(1, vm.TimeUnitIndex);
 
-        // 切小时：120 分钟 = 2 小时——编辑区/画布/浮层/图例/标题全换
+        // 切小时：1440 分钟 = 24 小时——编辑区/画布/浮层/图例/标题全换
         vm.TimeUnit = CureStation.ViewModels.PolicyTimeUnit.Hours;
-        Assert.Equal("2", vm.EditGlobalMinutes);
-        Assert.Equal("2", Cell(vm, 1, 1).MinutesText);
-        Assert.Contains("当前 2 时", vm.SelectionSummaryText);
-        Assert.Contains("固化 2 小时", Cell(vm, 1, 1).Tip);
+        Assert.Equal("24", vm.EditGlobalMinutes);
+        Assert.Equal("24", Cell(vm, 1, 1).MinutesText);
+        Assert.Contains("当前 24 时", vm.SelectionSummaryText);
+        Assert.Contains("固化 24 小时", Cell(vm, 1, 1).Tip);
         Assert.Equal("跟随层/全局：< 1 小时", vm.LegendGreenText);
         Assert.Equal("跟随层/全局：1 ~ 1.98 小时", vm.LegendYellowText);
         Assert.Equal("每层覆盖（小时，空=用全局）", vm.LevelHeaderText);
@@ -2461,8 +2462,8 @@ public class CureStationViewModelTests
 
         // 回分钟：无损
         vm.TimeUnit = CureStation.ViewModels.PolicyTimeUnit.Minutes;
-        Assert.Equal("120", vm.EditGlobalMinutes);
-        Assert.Equal("120", Cell(vm, 1, 1).MinutesText);
+        Assert.Equal("1440", vm.EditGlobalMinutes);
+        Assert.Equal("1440", Cell(vm, 1, 1).MinutesText);
     }
 
     [Fact]
@@ -2524,10 +2525,10 @@ public class CureStationViewModelTests
         Assert.Equal("Hours", IniFile.ReadStr(
             AppPaths.ConfigIni, "setting", "PolicyTimeUnit", ""));
 
-        // 关窗再打开沿用记忆单位（120 分钟按小时回显 2）
+        // 关窗再打开沿用记忆单位（1440 分钟按小时回显 24）
         var reopened = new CureStation.ViewModels.CuringPolicyViewModel(fake);
         Assert.Equal(CureStation.ViewModels.PolicyTimeUnit.Hours, reopened.TimeUnit);
-        Assert.Equal("2", reopened.EditGlobalMinutes);
+        Assert.Equal("24", reopened.EditGlobalMinutes);
 
         // 非法值（含旧版存量 "Seconds"，档已删）自愈回缺省（2026-11-09 拍板：缺省=时）
         IniFile.Write(AppPaths.ConfigIni, "setting", "PolicyTimeUnit", "Bogus");
@@ -2537,7 +2538,7 @@ public class CureStationViewModelTests
         IniFile.Write(AppPaths.ConfigIni, "setting", "PolicyTimeUnit", "Seconds");
         var legacy = new CureStation.ViewModels.CuringPolicyViewModel(fake);
         Assert.Equal(CureStation.ViewModels.PolicyTimeUnit.Hours, legacy.TimeUnit);
-        Assert.Equal("2", legacy.EditGlobalMinutes);   // 120 分钟按小时口径回显
+        Assert.Equal("24", legacy.EditGlobalMinutes);   // 1440 分钟按小时口径回显
     }
 
     [Fact]

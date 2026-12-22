@@ -240,12 +240,12 @@ public class SlotCuringMachineTests
     [Fact]
     public void Logs_Default_KeepsMinutesFormat()
     {
-        var (bus, machine, logs) = Make();   // policy=null → 兜底 FallbackMinutes=120
+        var (bus, machine, logs) = Make();   // policy=null → 兜底 FallbackMinutes=1440（24 小时）
         using (machine)
         {
             bus.SetInput(Tray(1, 1), true);
             // 缺省“X 分钟”老口径逐字锁定（没注入 durationText 时历史观感不变）
-            Assert.Contains(logs, m => m.Contains("开始固化计时 120 分钟（黄灯）"));
+            Assert.Contains(logs, m => m.Contains("开始固化计时 1440 分钟（黄灯）"));
         }
     }
 
@@ -253,7 +253,9 @@ public class SlotCuringMachineTests
     public void Logs_DurationTextInjected_AllDurationTextsFollow()
     {
         // 宿主注入的时长文本（生产=DurationUnit.LogText 跟随显示单位；此处纯函数代言）
-        var (bus, machine, logs) = Make(durationText: m => $"{m / 60}小时");
+        // 显式给 120 分钟策略，专测注入链（不依赖策略缺失兜底值）
+        var (bus, machine, logs) = Make(new CuringPolicy { Name = "T", GlobalMinutes = 120 },
+            durationText: m => $"{m / 60}小时");
         using (machine)
         {
             bus.SetInput(Tray(2, 3), true);
@@ -934,7 +936,7 @@ public class SlotCuringMachineTests
         {
             bus.WriteSucceeds = false;
             bus.SetInput(Tray(1, 1), true);
-            _now += TimeSpan.FromMinutes(120);
+            _now += TimeSpan.FromMinutes(1440);   // 兜底时长 1440 分钟（24 小时）到点
             machine.Pump(_now);
             Assert.Equal(SlotPhase.Done, machine.GetStatus(1, 1)!.Phase);
         }

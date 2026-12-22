@@ -24,11 +24,17 @@ namespace CureLine.Core.Curing;
 /// </summary>
 public sealed class CuringPolicy
 {
+    /// <summary>
+    /// 缺省全局固化时长（分钟）：24 小时（2026-12-22 用户拍板）。
+    /// 属性缺省值 / 缺省策略「自定义」/ 状态机策略缺失兜底 共用这一处真源。
+    /// </summary>
+    public const int DefaultGlobalMinutes = 1440;
+
     /// <summary>策略名（库内唯一，激活与界面选择的键）。</summary>
     public string Name { get; set; } = "";
 
-    /// <summary>全局固化时长（分钟）。三级覆盖的打底值。</summary>
-    public int GlobalMinutes { get; set; } = 120;
+    /// <summary>全局固化时长（分钟，缺省 1440=24 小时）。三级覆盖的打底值。</summary>
+    public int GlobalMinutes { get; set; } = DefaultGlobalMinutes;
 
     /// <summary>每层覆盖时长（key=层号 1~4）。没配的层回退全局。</summary>
     public Dictionary<int, int> LevelMinutes { get; set; } = new();

@@ -193,8 +193,9 @@ public sealed record SlotStatus(SlotPhase Phase, int TotalMinutes, int RemainMin
 
 public sealed class SlotCuringMachine : IDisposable
 {
-    /// <summary>策略缺失时的兜底时长（策略库空/没激活；正常运行时策略自愈，几乎走不到）。</summary>
-    private const int FallbackMinutes = 120;
+    /// <summary>策略缺失时的兜底时长（策略库空/没激活；正常运行时策略自愈，几乎走不到）。
+    /// 与缺省策略「自定义」同口径 24 小时（CuringPolicy.DefaultGlobalMinutes）。</summary>
+    private const int FallbackMinutes = CuringPolicy.DefaultGlobalMinutes;
 
     private readonly object _sync = new();
     /// <summary>

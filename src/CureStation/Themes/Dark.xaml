@@ -145,6 +145,14 @@
     <SolidColorBrush x:Key="Brush.StatNumFg" Color="#FFEAF3FF"/>
     <!-- ⚡剩余最短提示字色 -->
     <SolidColorBrush x:Key="Brush.NextCloseFg" Color="#FFC24D"/>
+    <!-- 扫码引导胶囊实底四态（V0.0.120）：Wait=蓝实底白字（压暗一档保对比）/
+         Product=黄实底深字 / Warn=红实底白字；Off 灰弱态复用 StatBg/StatBorder/StatFg -->
+    <SolidColorBrush x:Key="Brush.ScanPillWaitBg" Color="#FF2E8FE0"/>
+    <SolidColorBrush x:Key="Brush.ScanPillWaitFg" Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="Brush.ScanPillProductBg" Color="#FFFFB300"/>
+    <SolidColorBrush x:Key="Brush.ScanPillProductFg" Color="#FF1A1200"/>
+    <SolidColorBrush x:Key="Brush.ScanPillWarnBg" Color="#FFE53935"/>
+    <SolidColorBrush x:Key="Brush.ScanPillWarnFg" Color="#FFFFFFFF"/>
 
     <!-- ══════════ 工单双卡（HTML .g1-wo 家族） ══════════ -->
     <CornerRadius x:Key="Fn.WoCardRadius">12</CornerRadius>

@@ -540,7 +540,7 @@
                                                      VM PreviewGridWidth 的 68 步进） -->
                                                 <Border Margin="2" Width="64" Height="58" CornerRadius="4" BorderThickness="2"
                                                         Cursor="Hand"
-                                                        ToolTip="{Binding Tip, FallbackValue=架1 层1：固化 120 分钟}">
+                                                        ToolTip="{Binding Tip, FallbackValue=架1 层1：固化 24 小时}">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
                                                             <Setter Property="Background" Value="{DynamicResource Brush.Fresh.TierGreen}"/>
@@ -632,7 +632,7 @@
                                             CornerRadius="6" Padding="10,8"
                                             MouseLeftButtonDown="OnQuickEditMouseDown">
                                         <StackPanel>
-                                            <TextBlock Text="{Binding SelectionSummaryText, FallbackValue=架3-层2 · 当前 2小时}"
+                                            <TextBlock Text="{Binding SelectionSummaryText, FallbackValue=架3-层2 · 当前 24小时}"
                                                        FontSize="11" Foreground="{DynamicResource Brush.Fresh.FgMid}"/>
                                             <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                                 <TextBox x:Name="QuickEditBox" Style="{StaticResource FreshInput}" Width="88"
