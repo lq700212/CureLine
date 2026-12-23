@@ -2,6 +2,91 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.122（2026-12-23，子模块升 V2.10.12：库 Release 构建自带 Obfuscar 自动混淆适配）
+
+- **需求/背景**：此前授权层混淆只在个别宿主（RFIDPostPro）的发布链里附带用 Obfuscar
+  混淆 `Kaleidoscope.dll`，每个宿主各配一套且容易漏（CureLine 的 ConfuserEx 配置漏列
+  `Kaleidoscope.dll`）。用户拍板把混淆直接做进 kaleidoscope 库仓库：库自己的 Release
+  构建自动产出混淆版 `bin\Release\Kaleidoscope.dll`，宿主引用即得、无需另配。
+- **子模块升级**：`extern/kaleidoscope` 由 V2.10.11 升到 **V2.10.12（be12b97）**（已推送到
+  子模块仓库 `origin/main`）：
+  - 新增 `Tools\obfuscate.xml`（Obfuscar 模板）+ `Tools\obfuscate-release.ps1`（构建时调用、
+    缺工具自动下载 Obfuscar 2.2.50 到 `Tools\obfuscar\` 已 gitignore、stamp 幂等、校验通过才
+    覆写 bin、失败不污染 bin）；`Kaleidoscope.csproj` 挂 `ObfuscateRelease` 目标
+    （`AfterTargets="Build"` 仅 Release）并设 `CopyBuildOutputToOutputDirectory=false` +
+    `RegisterReleaseObfuscatedOutput`（保证增量不重复混淆、Clean/Rebuild 正常清理）。
+  - **混淆边界**：只处理 `Kaleidoscope.Security` 命名空间，其余 10 个命名空间全部
+    `SkipNamespace`；`KeepPublicApi=true` + `HidePrivateApi=true` + `HideStrings=true` +
+    `SkipEnums=true` + `ReuseNames=false`——保留 `LicenseGate`/`LicenseCodec`/`LicenseBridges`
+    等 public API 名（宿主按名引用不受影响），隐藏并重命名内部/私有类型与成员（`KxNative`
+    等），加密 `KxSecurityNative.dll`/注册表根/错误提示等字符串常量。Debug 构建不混淆
+    （保留可读 IL/pdb 与 `#if DEBUG` 开发授权兜底）。`Kaleidoscope.UI`（WPF 独立版本线）
+    `<Version>` 随版本升 2.10.12。
+  - 库侧文档（README 快速开始 ①b +「Release 自动混淆」小节、CHANGELOG V2.10.12）同步；
+    库验收 `run-smoke.ps1` **173 PASS / 0 FAIL / 3 SKIP**；Release Rebuild 混淆产物 425984
+    字节、校验全过（`KxSecurityNative.dll`/`KxNative` 明文消失、`LicenseGate`/
+    `IsProductionAllowed` 保留、无 `KX_DEV_LICENSE`）。
+- **宿主侧同步（`tools/build.ps1`）**：
+  - 新增 `Test-ObfuscatedSecurity` 判据：`LicenseGate`/`IsProductionAllowed` 公开名存在 +
+    `KxSecurityNative.dll`/`KxNative`（ASCII 与 UTF-16LE 双偏移）消失 + 无 `KX_DEV_LICENSE`。
+  - 步骤 6 Release 断言三处 `Kaleidoscope.dll`（子模块 `bin\Release`、两程序输出目录）
+    均为库自动混淆版且不含兜底；Debug 仅打印 INFO（预期明文 + 含兜底，便于排障）。
+  - 步骤 9 打包自检对包内 `Kaleidoscope.dll` 再做一次混淆版断言；`tools/confuse_release.crproj`
+    仍只管宿主三个托管 DLL，不用重复列 `Kaleidoscope.dll`（两者互补）。
+- **验证**：CureLine `dotnet build` 0 警告 0 错误；Debug/Release 全量 **688/688 全绿**；
+  `tools/build.ps1 -Configuration Release -Pack` 全链通过；两程序输出与发布包内
+  `Kaleidoscope.dll` 均为库混淆版（425984 字节，sha256 与子模块 `bin\Release` 产物一致），
+  `KxSecurityNative.dll` 与本次 native 构建产物哈希一致（`7982DDDC...671A4`）；
+  发布包 `out\CureLine_V0.0.122_20261223\`。
+
+## V0.0.121（2026-12-23，子模块升 V2.10.10：授权核下沉原生 DLL `KxSecurityNative.dll` 适配）
+
+- **需求/背景**：kaleidoscope 子模块 V2.10.10 把授权核（设备指纹 / ECDSA 验签 / 五态
+  状态机 / 防回拨水位）从托管 IL 整体下沉到纯 native C++ DLL `KxSecurityNative.dll`
+  （x64 /MT，`.def` 序号 NONAME 导出），防反编译绕过；托管 `LicenseGate` 改为 P/Invoke
+  薄封装，算法与已签发激活码逐字节兼容。
+- **子模块升级（破坏性）**：`extern/kaleidoscope` 由 V2.10.9 升到 **V2.10.10（3484e6b）**：
+  - 新增 `Security/KxNative.cs`（exe 同目录加载 native DLL，按序号取 15 个导出函数，
+    加载失败从严按未激活锁定）；`LicenseGate` 全部判定转发 native，保留原 public API
+    并新增 `CheckFeature`。**新版 `Kaleidoscope.dll` 必须与 x64 `KxSecurityNative.dll`
+    同目录部署**，缺失时授权不可用。
+  - 删除 `Security/LicenseStateIni.cs`（状态文件读写已在 native 内实现，同 `[License]`
+    ini 语义）；`LicenseBridges` 移除公开 mock 放行开关 `IsMockLicensedProvider` /
+    `IsMockLicensed`（仅留 SQLite 水位桥签名，native 不消费）；`LicenseCodec` 主库
+    只留产品常量/设备码前缀，完整托管编解码移到 `Security/LicenseCodec.Full.cs`
+    （给测试与签发工具源码链接）。
+- **native 构建与接入（新增 `native/KxSecurityNative/`、`scripts/build-native.ps1`）**：
+  - native 源码三件（`KxSecurityNative.def` / `include/kx_license_api.h` /
+    `src/kx_security.cpp`）按原样落仓；`scripts/build-native.ps1` 用 vswhere 定位 VS C++
+    工具链编 x64 `/MT`，产物落 `native/KxSecurityNative/bin/{Debug|Release}/KxSecurityNative.dll`
+    （源文件哈希 stamp 增量跳过，`-Force` 强制）；`-ReleaseGuard` 为可选档（定义
+    `KX_RELEASE_GUARD` 启用反调试 + `integrity.dat` 校验，CureLine 无签名链，发布默认
+    plain 不启用）。
+  - 五个工程（`CureLine.Core` / `CureStation` / `CimGateway` / `CureLine.Tests` /
+    `DocShot`）加 `<Content>` 按 `$(Configuration)` 拷贝 native DLL 到输出目录 +
+    `BuildNativeSecurity` 目标（`BeforeTargets="Build"` 自动调构建脚本）；`LicenseIssuer`
+    改为源码链接 `LicenseCodec.Full.cs`、不再引用 `Kaleidoscope.dll`（签发纯托管，不需
+    native DLL）；两处链接工程压制上游文件的 CS86xx 可空警告（不改子模块源码）。
+  - `tools/build.ps1`：步骤 2 先构建 native（`-Force`）并校验产物；步骤 6 新增两程序
+    输出目录 `KxSecurityNative.dll` 存在性 + 与 native 产物哈希一致断言；步骤 9 打包
+    自检同样断言；Release 仍断言全部 `Kaleidoscope.dll` 不含 `KX_DEV_LICENSE`。
+- **宿主适配（`LicenseHost.cs`）**：`Setup()` 只注入两覆盖点（产品 ID `0x434C`、
+  注册表根 `Software\CureLine\License`）；演示模式 `[setting] Simulate=1` 改由宿主
+  自管——`IsSimulated` 现读 `config.ini`，`Refresh()` 演示态短路不调原生核，
+  `IsProductionAllowed = IsSimulated || LicenseGate.IsProductionAllowed()`，文案走
+  演示分支，`TryActivate` 演示态返回 null（不再注入 mock 委托与 SQLite 水位桥）。
+  防回拨水位收敛为 `LicenseState.ini [License] WaterMark` + 注册表根 +
+  `max(BuiltOnOverride=2026-11-04, exe 文件时间)` 下限，容差 1 小时；旧 SQLite
+  `app_meta` 键 `LicenseWaterMark` 退役不再消费。
+- **测试同步（`LicenseTests`）**：删 `LicenseStateIni` / `IsMockLicensedProvider` / SQLite
+  水位桥三处旧适配；`WriteRecord` 改手工写无 BOM UTF-8 `[License]` ini（原生核只认
+  UTF-8）；构造把 `AppPaths.BaseDir` 隔离到临时目录（防演示用例读写真实 config.ini）并在
+  Dispose 还原；演示用例改名 `Gate_SimulateMode_Bypasses`（临时写 `Simulate=1` 断言放行
+  与文案，关闭后恢复真实态断言 NotActivated）。全量 **688/688 全绿**（Debug/Release
+  均实跑）；`tools/build.ps1` Debug 全链与 `-Configuration Release -Pack` 全链实跑通过，
+  发布包两程序目录均带 `KxSecurityNative.dll`（与 native 产物哈希一致）且
+  `Kaleidoscope.dll` 无 `KX_DEV_LICENSE`。
+
 ## V0.0.120（2026-12-22，主窗扫码提示醒目化：实底分色胶囊 + 扫码图标 + 呼吸动效）
 
 - **需求（客户反馈）**：主窗统计行中间的「请扫库位码」提示不醒目——原为白/玻璃底

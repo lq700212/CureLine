@@ -1,29 +1,35 @@
 // =========================================================================
-// 软件授权测试（V0.0.62 起真源 = kaleidoscope 子模块 Kaleidoscope.Security）
+// 软件授权测试（V0.0.62 起真源 = kaleidoscope 子模块 Kaleidoscope.Security；
+//   V2.10.10 起授权核下沉原生 DLL KxSecurityNative.dll，LicenseGate 为薄封装）
 //
 // 覆盖：双产品设备码/校验位/手抄容错、Base32 往返、payload 产品 ID 布局、
 //   内置公钥防篡改、era 挑战值（档内恒定+设备码内嵌一致）、门禁（无记录/
-//   记录被篡改/指纹克隆/清空自愈/演示桥放行）、激活窗 VM 编排。
+//   记录被篡改/指纹克隆/清空自愈/演示模式放行）、激活窗 VM 编排。
 //
 // 【测试模式差异（对 V0.0.61 及之前）】子模块 LicenseGate 是静态类（宿主侧
 //   无假指纹/假时钟/临时密钥注入点），本组用例改为：
-//   · 状态文件笔沙箱：LicenseGate.StateIniPathOverride → %TEMP% 随笔目录；
+//   · 状态文件沙箱：LicenseGate.StateIniPathOverride → %TEMP% 随笔目录；
 //   · 注册表水位沙箱：LicenseGate.RegRootOverride → HKCU\Software\CureLine\
 //     TestLicenseWaterMark（用后删键，不碰真机水位）；
 //   · 开发兜底关闭：env LicenseGate.EnvKeyDebugLicenseOff="0"——该常量本身在子模块
 //     #if DEBUG 段内，故本工程用 #if DEBUG 包住这两处设置；Release 引用 Release
 //     子模块、无兜底可关，语义天然等价（V0.0.111 起测试随 $(Configuration) 引用，
-//     Release 下 652 例同样全绿）；保真"无记录=NotActivated"等真实态断言；
-//   · 演示桥直注：LicenseBridges.IsMockLicensedProvider 按用例覆盖并还原。
+//     Release 下同样全绿）；保真"无记录=NotActivated"等真实态断言；
+//   · 演示模式（V2.10.10 起宿主层叠加）：临时写 config.ini [setting] Simulate=1，
+//     验证 LicenseHost.IsSimulated/放行/文案（不再有子模块 mock 委托）。
 //   依赖注入类语义（试用到期/时钟回拨/换码成功链/产品隔离激活链——需要假时钟
 //   与厂商私钥签真码）不在此测：真源逻辑锁在 kaleidoscope 的回归探针批
 //   (.opencode/skill/acceptance-test) 里，宿主侧只测接线真子集。
 //
-//   编解码/设备码用例全部走 Kaleidoscope.Security.LicenseCodec 纯函数（真源
-//   同名直迁）；自签签名仅用于"防篡改验签必拒"（内置公钥验自签码必失败）。
+//   编解码/设备码用例全部走本工程源码链接的 Security\LicenseCodec.Full.cs
+//   （主库 LicenseCodec 已下沉 native 薄封装，完整托管编解码只给测试/签发工具）；
+//   自签签名仅用于"防篡改验签必拒"（内置公钥验自签码必失败）。
+//   门禁/激活用例走 Kaleidoscope.dll 薄封装 → 真 KxSecurityNative.dll（测试输出
+//   目录由 csproj Content 带入）。
 // =========================================================================
 
 using System.Security.Cryptography;
+using System.Text;
 using CureLine.Core.Infrastructure;
 using CureLine.Core.Security;
 using CureLine.ViewModels;
@@ -35,19 +41,24 @@ namespace CureLine.Tests;
 public class LicenseTests : IDisposable
 {
     private readonly string _tmp;
+    private readonly string _prevBaseDir;
     private readonly ECDsa _signer;
     private const string _fp = "11223344";
     private const string _ch = "AABBCCDD";
-    private readonly Func<bool>? _prevMockProvider;
     private const string TestRegRoot = @"Software\CureLine\TestLicenseWaterMark";
     private const string HostRegRoot = @"Software\CureLine\License";   // LicenseHost.Setup 口径（还原用）
-    private const string HostStateIni = @"MainSetting\LicenseState.ini"; // 子模块缺省口径（还原用）
 
     public LicenseTests()
     {
         _tmp = Path.Combine(Path.GetTempPath(), "CureLineLic_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tmp);
         _signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        // config.ini 也隔离到临时目录（LicenseHost.IsSimulated 现读 [setting] Simulate）：
+        // 不隔离会读写测试输出目录乃至仓库里的 config.ini，且可能被残留 Simulate=1 污染。
+        _prevBaseDir = AppPaths.BaseDir;
+        AppPaths.BaseDir = _tmp;
+        Directory.CreateDirectory(AppPaths.ConfigDir);
 
         // —— 沙箱三件：状态文件 / 注册表水位键 / 关闭 Debug 开发兜底（真实态断言）——
 #if DEBUG
@@ -59,18 +70,16 @@ public class LicenseTests : IDisposable
         LicenseGate.StateIniPathOverride = Path.Combine(_tmp, "LicenseState.ini");
         LicenseGate.RegRootOverride = TestRegRoot;
 
-        // —— 覆盖点注入（幂等）+ 演示桥缺省还原为"非演示"（演示放行在专用用例里单独开）——
+        // —— 覆盖点注入（幂等）——
         LicenseHost.Setup();
-        _prevMockProvider = LicenseBridges.IsMockLicensedProvider;
-        LicenseBridges.IsMockLicensedProvider = null;
     }
 
     public void Dispose()
     {
         _signer.Dispose();
-        LicenseBridges.IsMockLicensedProvider = _prevMockProvider;
         LicenseGate.RegRootOverride = HostRegRoot;
         LicenseGate.StateIniPathOverride = null;   // 还原子模块缺省 exe\MainSetting 口径
+        AppPaths.BaseDir = _prevBaseDir;
 #if DEBUG
         Environment.SetEnvironmentVariable(LicenseGate.EnvKeyDebugLicenseOff, null);
 #endif
@@ -110,12 +119,17 @@ public class LicenseTests : IDisposable
         return LicenseCodec.EncodeActivationCode(payload, signer.SignData(payload, HashAlgorithmName.SHA256));
     }
 
-    /// <summary>把授权记录写进沙箱 LicenseState.ini（门禁链用例的记录打底）。</summary>
+    /// <summary>
+    /// 把授权记录写进沙箱 LicenseState.ini（门禁链用例的记录打底）。
+    /// 原生核只认 UTF-8 编码的 [License] 节 Fingerprint / LicenseCode 两键
+    /// （旧托管 LicenseStateIni 已随 native 化删除；BOM 可有可无，这里写无 BOM UTF-8）。
+    /// </summary>
     private void WriteRecord(string fingerprint, string licenseCode)
     {
-        var ini = new LicenseStateIni(LicenseGate.StateIniPathOverride!);
-        ini.WriteValue("License", "Fingerprint", fingerprint);
-        ini.WriteValue("License", "LicenseCode", licenseCode);
+        string text = "[License]\r\n"
+            + "Fingerprint=" + fingerprint + "\r\n"
+            + "LicenseCode=" + licenseCode + "\r\n";
+        File.WriteAllText(LicenseGate.StateIniPathOverride!, text, new UTF8Encoding(false));
     }
 
     // ════════════════ 编解码 / 设备码 ════════════════
@@ -237,16 +251,25 @@ public class LicenseTests : IDisposable
         Assert.Equal("激活状态：未激活", LicenseHost.StateText());
     }
 
-    [Fact(DisplayName = "演示桥（Mock=放行）免激活直接放行")]
-    public void Gate_MockBridge_Bypasses()
+    [Fact(DisplayName = "演示模式（config.ini Simulate=1）免激活直接放行")]
+    public void Gate_SimulateMode_Bypasses()
     {
-        LicenseBridges.IsMockLicensedProvider = () => true;
-        Assert.Equal(LicenseState.Permanent, RefreshState());
+        // V2.10.10 原生核移除了公开 mock 委托，演示模式改为宿主层现读 config.ini
+        // [setting] Simulate=1：Refresh 短路不跑原生核，放行/文案全部走演示分支。
+        IniFile.Write(AppPaths.ConfigIni, "setting", "Simulate", "1");
         Assert.True(LicenseHost.IsSimulated);
+        LicenseHost.Refresh();
         Assert.True(LicenseHost.IsProductionAllowed);
         Assert.Equal("授权：演示", LicenseHost.ShortStatusText());
         Assert.Equal("激活状态：演示模式（免激活）", LicenseHost.StateText());
+        Assert.Contains("演示模式", LicenseHost.DetailText());
         Assert.Null(LicenseHost.TryActivate("anything"));   // 演示模式激活动作无意义
+
+        // 关闭演示模式 → 下一拍恢复真实判定（无记录 = 未激活且不放行）
+        IniFile.Write(AppPaths.ConfigIni, "setting", "Simulate", "0");
+        Assert.False(LicenseHost.IsSimulated);
+        Assert.Equal(LicenseState.NotActivated, RefreshState());
+        Assert.False(LicenseHost.IsProductionAllowed);
     }
 
     [Fact(DisplayName = "记录被篡改（验签不过）→ 从严回到未激活")]
@@ -304,15 +327,6 @@ public class LicenseTests : IDisposable
         return null;
     }
 
-    /// <summary>把 SQLite 水位桥接到沙箱库（真跑三存储第三路；Dispose 里还原 null=缺位语义）。</summary>
-    private void UseSqliteBridgeInTemp()
-    {
-        string db = Path.Combine(_tmp, "LicenseWaterMark.db3");
-        new SqliteHelper(db).EnsureDatabase();
-        LicenseBridges.SqliteWaterMarkGet = key => new SqliteHelper(db).GetMeta(key);
-        LicenseBridges.SqliteWaterMarkSet = (key, v) => new SqliteHelper(db).SetMeta(key, v);
-    }
-
     /// <summary>
     /// 出本机真设备码并回读内嵌指纹/挑战（激活链用例的 payload 真值源）。
     /// 真机必须出 CURE 前缀码——设备码产品归属即本产品（前缀↔产品 ID 同源校验）。
@@ -345,7 +359,6 @@ public class LicenseTests : IDisposable
     {
         string? key = VendorSigner();
         if (key == null) return;   // 无厂商私钥环境：语义锁在 kaleidoscope 探针，本用例跳过断言
-        UseSqliteBridgeInTemp();
         Assert.Equal(LicenseState.NotActivated, RefreshState());
 
         (string fp8, string ch8) = LocalDeviceParts();
@@ -366,7 +379,6 @@ public class LicenseTests : IDisposable
     {
         string? key = VendorSigner();
         if (key == null) return;
-        UseSqliteBridgeInTemp();
         Assert.Equal(LicenseState.NotActivated, RefreshState());
 
         (string fp8, string ch8) = LocalDeviceParts();
@@ -391,7 +403,6 @@ public class LicenseTests : IDisposable
     {
         string? key = VendorSigner();
         if (key == null) return;
-        UseSqliteBridgeInTemp();
         Assert.Equal(LicenseState.NotActivated, RefreshState());
 
         // 本机真指纹/真挑战签 HJVision 产品码——校验链产品隔离拦在最前，

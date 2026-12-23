@@ -4,9 +4,10 @@
     软件激活码签发工具（厂商内部，绝不随客户现场部署包分发）。
     为什么是独立项目：签发需要私钥（LicenseSignKey.dat），主程序只内置公钥验签；
     私钥一旦随主程序分发，任何人都能离线伪造激活码——信任根必须只留在厂商侧。
-    编解码真源（V0.0.62 起）= Kaleidoscope.Security.LicenseCodec：引用子模块编译
-    输出（主程序同款引用方式，保持"单一事实源"——激活码编解码/Base32/设备码校验/
-    productId 布局与主程序验签逻辑逐字节同源，两边各抄一份必然漂移）。
+    编解码真源（V2.10.10 起）= 源码链接子模块 Kaleidoscope/Security/LicenseCodec.Full.cs：
+    主库 LicenseCodec 已下沉原生核（只剩常量+设备码薄封装），完整托管编解码只留给
+    厂商签发工具；链接同一份源码保证激活码格式/Base32/验签与主程序 native 核逐字节同源，
+    不依赖 Kaleidoscope.dll，也不需要 KxSecurityNative.dll。
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -16,19 +17,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LicenseIssuer</AssemblyName>
     <RootNamespace>LicenseIssuer</RootNamespace>
+    <!-- 源码链接的子模块 LicenseCodec.Full.cs 是 net472 老风格、未做可空注解，本工程开启
+         Nullable 会把上游文件的可空警告当成本工程警告刷屏（不属本工程代码，不擅改子模块源码）；
+         只压制可空类警告（CS86xx 系列），编译错误与其它警告照常暴露。 -->
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8605;CS8618;CS8625</NoWarn>
     <!-- 纯代码入口（Program.cs）：需要命令行模式（generate/issue），
          WPF 自动生成的 Main 不读 args，故显式指定启动对象。 -->
     <StartupObject>LicenseIssuer.Program</StartupObject>
-    <!-- net472 子模块程序集引用产生 NU1701（框架兼容性警告），与主工程同款压制 -->
-    <NoWarn>$(NoWarn);NU1701</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <!--签发工具只在本机用，但同样跟随配置（V0.0.111）：Debug 引子模块 Debug、Release 引子模块 Release。
-        发布前置：Release 构建前先构建子模块 Release（tools/build.ps1 -Configuration Release）。-->
-    <Reference Include="Kaleidoscope">
-      <HintPath>..\..\extern\kaleidoscope\Kaleidoscope\bin\$(Configuration)\Kaleidoscope.dll</HintPath>
-    </Reference>
+    <!-- 子模块完整托管编解码源码（不参与主库编译，只给签发工具用；纯 .NET 标准库依赖） -->
+    <Compile Include="..\..\extern\kaleidoscope\Kaleidoscope\Security\LicenseCodec.Full.cs" Link="Security\LicenseCodec.Full.cs" />
   </ItemGroup>
 
   <!-- 私钥文件（不入库）：存在才拷到输出目录；首次使用可用命令行 generate 现生成。

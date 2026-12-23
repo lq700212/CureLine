@@ -5,6 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- 链接子模块完整托管 LicenseCodec（LicenseCodec.Full.cs）与 Kaleidoscope.dll 里的
+         薄封装同名类型争用：本程序集类型优先，编译器报 CS0436（按设计如此，压制之）。
+         该上游文件是 net472 老风格、未做可空注解，本工程开启 Nullable 会刷出 CS86xx 可空
+         警告（不属本工程代码，不擅改子模块源码）——一并压制；门禁判定走真 native 核。 -->
+    <NoWarn>$(NoWarn);CS0436;CS8600;CS8601;CS8602;CS8603;CS8604;CS8605;CS8618;CS8625</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -44,5 +49,24 @@
       <HintPath>..\..\extern\kaleidoscope\Kaleidoscope\libs\NModbus.Serial.dll</HintPath>
     </Reference>
   </ItemGroup>
+
+  <!--子模块完整托管编解码（V2.10.10 起主库 LicenseCodec 已下沉 native 薄封装，
+      测试的自签/验签/Base32/设备码解析用例需要完整实现——源码链接，不进主库）-->
+  <ItemGroup>
+    <Compile Include="..\..\extern\kaleidoscope\Kaleidoscope\Security\LicenseCodec.Full.cs" Link="Security\LicenseCodec.Full.cs" />
+  </ItemGroup>
+
+  <!--原生授权核 KxSecurityNative.dll（x64）：KxNative 从进程 BaseDirectory 加载，
+      测试宿主的输出目录必须带它（否则 LicenseGate 全部按未激活锁定）。Content 链接
+      native/KxSecurityNative/bin/<配置>/ 产物，构建前自动触发 scripts/build-native.ps1。-->
+  <ItemGroup>
+    <Content Include="..\..\native\KxSecurityNative\bin\$(Configuration)\KxSecurityNative.dll" Link="KxSecurityNative.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <Target Name="BuildNativeSecurity" BeforeTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\build-native.ps1&quot; -Configuration $(Configuration)" />
+  </Target>
 
 </Project>

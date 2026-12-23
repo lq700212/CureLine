@@ -118,11 +118,13 @@ git clone https://github.com/lq700212/CureLine.git
 cd CureLine
 git submodule update --init
 
-# 2. 一键构建 + 全量测试（推荐；需已装 VS 的 MSBuild——子模块 net472 老式工程）
-#    顺序固定：子模块按配置构建 → Kaleidoscope.UI → 主方案 → 全量测试
+# 2. 一键构建 + 全量测试（推荐；需已装 VS 的 MSBuild + C++ 工具链——
+#    子模块是 net472 老式工程、授权核是原生 x64 DLL）
+#    顺序固定：KxSecurityNative 按配置构建 → 子模块按配置构建（Release 自动混淆 Kaleidoscope.Security）→
+#    Kaleidoscope.UI → 主方案 → 全量测试
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
-# 3. 正式发版（Release + 测试 + "无开发授权兜底"断言 + 打 out 发布包）
+# 3. 正式发版（Release + 测试 + "无开发授权兜底"/native DLL 哈希/库混淆断言 + 打 out 发布包）
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release -Pack
 
 # 4. 模拟联调（无真机）：把 exe 同目录 config/config.ini 里 [setting] Simulate=1
@@ -131,13 +133,23 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
 #    - CureStation 直起即 Mock 总线按仓位流转演示（主窗设置下拉可即时切换）
 ```
 
-> **为什么要按配置分别编译子模块**：宿主对子模块是「引用编译产物」，HintPath 写成
-> `bin\$(Configuration)\Kaleidoscope.dll`。子模块 `LicenseGate` 的「开发自动授权」
-> 兜底整段在 `#if DEBUG` 内——**Release 构建必须引用 Release 子模块产物**，发布包
-> 才不含 `KX_DEV_LICENSE` 兜底。手工构建时务必先按同一配置编子模块
-> （`MSBuild Kaleidoscope.csproj /p:Configuration=Release`），否则 HintPath 找不到
-> 文件直接编译失败（失败可见，不会静默沿用旧 Debug 产物）。`tools/build.ps1`
-> 已把这条链固化，并在 Release 构建后自动断言包内 DLL 无兜底。
+> **为什么要按配置分别编译原生授权核与子模块**：宿主对子模块是「引用编译产物」，
+> HintPath 写成 `bin\$(Configuration)\Kaleidoscope.dll`；子模块 `LicenseGate` 的
+> 「开发自动授权」兜底整段在 `#if DEBUG` 内——**Release 构建必须引用 Release 子模块
+> 产物**，发布包才不含 `KX_DEV_LICENSE` 兜底。同时授权核 `KxSecurityNative.dll`
+> 是 x64 原生 DLL，必须与 exe 同目录（缺失按未激活锁定）。手工构建时务必先按同一
+> 配置编原生核（`scripts\build-native.ps1 -Configuration Release`）再编子模块
+> （`MSBuild Kaleidoscope.csproj /p:Configuration=Release`），否则编译或运行失败
+> （失败可见，不会静默沿用旧 Debug 产物）。`tools/build.ps1` 已把这条链固化，
+> 并在 Release 构建后自动断言包内 DLL 无兜底且 native DLL 哈希一致。
+>
+> **库 Release 自动混淆（V0.0.122 / kaleidoscope V2.10.12 起）**：子模块的 Release
+> 构建自动用 Obfuscar 2.2.50 混淆 `Kaleidoscope.Security` 并产出混淆版
+> `bin\Release\Kaleidoscope.dll`（只混淆 Security 命名空间、保留 public API 名、
+> 加密字符串、隐藏内部类型；Debug 保持明文）——宿主引用即得，无需各自再配混淆。
+> `tools/build.ps1` 在 Release 会断言子模块 bin、两程序输出与发布包内三处
+> `Kaleidoscope.dll` 均为库混淆版（`KxSecurityNative.dll`/`KxNative` 明文消失、
+> `LicenseGate`/`IsProductionAllowed` 公开名保留）。
 
 ---
 
@@ -162,12 +174,19 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
 
 ## 软件授权（kaleidoscope Kaleidoscope.Security，ECDsa 激活码）
 
-- **真源收口（V0.0.62）**：授权真源在 kaleidoscope 子模块 `Kaleidoscope.Security`
-  （`LicenseGate` 门禁 + `LicenseCodec` 编解码 + 指纹采集），与 HJVision 用
-  同一套下沉代码；宿主侧只有一层薄接线 `src/CureLine.Core/Security/
-  LicenseHost.cs`——注入产品 ID/注册表根/演示桥/SQLite 水位桥四覆盖点 +
-  顶栏文案 + 状态边沿事件，业务层只调 `LicenseHost`。子模块升级（修 bug/
-  换指纹口径）两产品同步受益，宿主零改动或只改覆盖点。
+- **真源收口（V0.0.62；V0.0.121 子模块升 V2.10.10；V0.0.122 升 V2.10.12）**：授权
+  判定在 kaleidoscope 子模块 `Kaleidoscope.Security`——V2.10.10 起**验签/设备指纹/
+  五态状态机/防回拨水位整体下沉到原生 x64 DLL `KxSecurityNative.dll`**（C++ `/MT`，
+  `.def` 序号导出），托管 `LicenseGate`/`KxNative` 只是 P/Invoke 薄封装，防反编译
+  绕过；**该 DLL 必须与 exe 同目录部署**（缺失按未激活锁定）。宿主侧只有一层薄
+  接线 `src/CureLine.Core/Security/LicenseHost.cs`——注入产品 ID 与注册表根两覆盖
+  点 + 演示模式宿主自管 + 顶栏文案 + 状态边沿事件，业务层只调 `LicenseHost`。原生
+  核源码在 `native/KxSecurityNative/`，由 `scripts/build-native.ps1` 构建（各工程
+  `BuildNativeSecurity` 目标自动调用）；编解码完整托管实现
+  `LicenseCodec.Full.cs` 供测试与签发工具源码链接。**V2.10.12 起库 Release 构建
+  自带 Obfuscar 自动混淆**：只混淆 `Kaleidoscope.Security`、保留 public API 名、
+  隐藏内部类型与成员并加密字符串（`KxSecurityNative.dll`/注册表根等不以明文出现在
+  IL 里），宿主无需再单独配混淆。
 - **方案**：ECDsa P-256 非对称签名，私钥只在厂商签发工具，程序内置公钥
   验签——反编译只能拿到公钥，无法离线伪造激活码。
 - **设备码**：`CURE-<指纹8HEX>-<挑战8HEX>-<校验4HEX>`；指纹=本机四因子
@@ -179,13 +198,12 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
   区分（CureLine=`0x434C` / HJVision=`0xFFFF`）——HJVision 的激活码不能
   激活 CureLine，反之亦然；设备码前缀 `CURE`（HJVision 保持历史 `HUAJI`）。
 - **试用 / 永久**：厂商按设备码签发，试用 1~255 天（从签发日起算）或永久；
-  授权记录存 exe 同目录 `MainSetting\LicenseState.ini`（kaleidoscope 缺省
-  自管，激活窗自动维护，现场不要手工编辑），每次启动对记录原文重新验签。
-- **防回拨**：时间水位三存储取最大——状态文件 `WaterMark` 键 +
-  `HKCU\Software\CureLine\License`（CureLine 专属注册表根，与子模块缺省
-  HuaJiVision 根共机不踩值）+ SQLite `app_meta` 键 `LicenseWaterMark`
-  （宿主 `SqliteHelper` 桥回同一物理位置），并与构建日期、exe 文件时间
-  取大做下限，容差 1 小时；试用机改系统时间绕不过期判定。
+  授权记录存 exe 同目录 `MainSetting\LicenseState.ini`（由原生核内部读写，
+  只认 UTF-8，激活窗自动维护，现场不要手工编辑），每次启动对记录原文重新验签。
+- **防回拨**：时间水位取最大——状态文件 `WaterMark` 键 + `HKCU\Software\CureLine\
+  License`（CureLine 专属注册表根，与子模块缺省 HuaJiVision 根共机不踩值），
+  并与构建日期、exe 文件时间取大做下限，容差 1 小时；试用机改系统时间绕不过
+  过期判定。（原 SQLite `app_meta` 水位键已随 V2.10.10 退役，不再消费。）
 - **门禁**：两程序启动即校验（`App.OnStartup` 先 `LicenseHost.Setup` 再
   `Refresh`），未授权弹激活窗，关闭仍未授权则退出；运行期每小时巡检；
   主窗顶栏常显授权状态（永久/试用剩 N 天/未激活/已过期/指纹不符/演示），
@@ -195,24 +213,26 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
   （限期↔永久双向）——把激活窗当前显示的设备码发厂商签新码，粘贴后落盘
   覆盖旧记录、立即生效，顶栏状态随状态变更事件即时刷新，无需重启；era
   档内免重签，跨档旧码被拦"设备码已刷新"（防重放语义，属正常防线）。
-- **演示模式**：`[setting] Simulate=1` 免激活放行（宿主演示桥接
-  `LicenseBridges.IsMockLicensedProvider`，配置窗热改后下一拍 Refresh 即
-  生效；仅联调演示，不得用于生产）。
+- **演示模式**：`[setting] Simulate=1` 免激活放行（V2.10.10 起改由宿主
+  `LicenseHost` 自管：现读 `config.ini`、`Refresh` 短路不调原生核；
+  配置窗热改后下一拍 Refresh 即生效；仅联调演示，不得用于生产）。
 - **开发自动授权（仅 Debug 构建）**：Debug 编译的程序在真实状态不可用时
-  自动注入 90 天内存态试用授权（不落盘、不污染水位三存储），开发机验证
+  自动注入 90 天内存态试用授权（不落盘、不污染水位），开发机验证
   功能免输激活码；该段逻辑由 `#if DEBUG` 编译——**Release 客户版二进制里
   不存在**，发布必须 Release 编译，Debug exe 不外发。手测真实激活/换码/
   过期流程时设环境变量 `KX_DEV_LICENSE=off`（0/false 同义）关闭注入。
-  **发布包的子模块 DLL 也必须是 Release 产物**：宿主 6 个工程按
+  **发布包的子模块 DLL 也必须是 Release 产物**：宿主 5 个工程按
   `$(Configuration)` 引用子模块（Debug→`bin\Debug`、Release→`bin\Release`），
+  `LicenseIssuer` 改为源码链接 `LicenseCodec.Full.cs`、不再引用该 DLL；
   发布一律走 `tools/build.ps1 -Configuration Release -Pack`（脚本会断言包内
-  `Kaleidoscope.dll` 不含 `KX_DEV_LICENSE`；V0.0.111 修复前实测该值为 2，
-  即 Release 包混入了 Debug 子模块）。
+  `Kaleidoscope.dll` 不含 `KX_DEV_LICENSE` 且是库自动混淆版，并断言两程序目录与
+  包内 `KxSecurityNative.dll` 存在且与 native 产物哈希一致；V0.0.111 修复前实测
+  该值为 2，即 Release 包混入了 Debug 子模块）。
 - **签发工具**：`tools/LicenseIssuer`（厂商内部，不随客户版分发；编解码
-  同引 kaleidoscope `Kaleidoscope.dll` 真源，支持 `--generate`/`--issue
-  设备码 P|T 天数` 命令行签发）。私钥 `LicenseSignKey.dat` 已加入
-  `.gitignore`——丢失=已发激活码全部作废，外泄=可伪造任意激活码，禁止
-  入库/外发。
+  源码链接 kaleidoscope `LicenseCodec.Full.cs` 真源，不需原生 DLL，支持
+  `--generate`/`--issue 设备码 P|T 天数` 命令行签发）。私钥
+  `LicenseSignKey.dat` 已加入 `.gitignore`——丢失=已发激活码全部作废，
+  外泄=可伪造任意激活码，禁止入库/外发。
 
 ---
 
@@ -259,10 +279,12 @@ CureLine/
 │   ├── CureLine.Core/    共享业务：IO 点表 / 固化工艺 / 过账 / 通讯底座 / VM 基建
 │   ├── CureStation/      程序①固化程控（30 仓位主窗 + 6 功能窗 + 双主题）
 │   └── CimGateway/       程序②CIM 整线过账（网关视图 + 配置/调试/日志窗）
-├── tests/CureLine.Tests/ 652 例 xUnit（本地桩 MES / 状态机桩 / Fake 对话框）
-├── extern/kaleidoscope/  子模块（独立仓库）：Modbus/HSL 通讯 + Flowing 状态机原语 + Security 授权
+├── tests/CureLine.Tests/ 688 例 xUnit（本地桩 MES / 状态机桩 / Fake 对话框）
+├── extern/kaleidoscope/  子模块（独立仓库 V2.10.12）：Modbus/HSL 通讯 + Flowing 原语 + Security 薄封装（Release 自动 Obfuscar 混淆）
+├── native/KxSecurityNative/  原生授权核（x64 C++ /MT）：验签/指纹/状态机/防回拨水位真源
+├── scripts/build-native.ps1  原生授权核构建脚本（csproj 的 BuildNativeSecurity 自动调用）
 ├── docs/                 拆分设计 + 培训手册（md/pdf）+ 配图 docs/images/
-├── tools/build.ps1       一键构建/测试/发版（按配置先建子模块 + 无兜底断言 + 打包）
+├── tools/build.ps1       一键构建/测试/发版（原生核 + 子模块按配置建并自动混淆 + 无兜底/native 哈希/库混淆断言 + 打包）
 ├── tools/DocShot/        文档截图 harness
 ├── tools/LicenseIssuer/  软件授权签发工具（厂商内部，私钥不入库）
 └── config.sample.ini     现场配置样例（含逐键注释）

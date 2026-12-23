@@ -5,7 +5,8 @@
 .DESCRIPTION
     【为什么有这个脚本】
     宿主工程对子模块 extern/kaleidoscope 是「引用编译产物」而不是工程引用（net472 老式工程，
-    SDK 风格无法直接投影构建）。此前 6 个 csproj 的 HintPath 硬编码 bin\Debug，导致：
+    SDK 风格无法直接投影构建）。此前 6 个 csproj（V0.0.121 起 LicenseIssuer 改源码链接
+    LicenseCodec.Full.cs，引用方为 5 个）的 HintPath 硬编码 bin\Debug，导致：
       · dotnet build -c Release 也把 Debug 版 Kaleidoscope.dll 拷进输出；
       · 发布包里带着 LicenseGate 的 #if DEBUG「开发自动授权」兜底（KX_DEV_LICENSE），
         现场只要有 Debug DLL 就可能被当成已授权，属发布红线。
@@ -15,11 +16,16 @@
 
     【它做什么（顺序固定，任何一步失败即中止）】
       1. 探测 VS MSBuild（子模块 net472 老式工程必须用 MSBuild，dotnet build 不支持）；
-      2. 按 -Configuration 构建子模块主库 Kaleidoscope（bin\<配置>\Kaleidoscope.dll）；
+      2. 按 -Configuration 构建原生授权核 KxSecurityNative.dll（scripts\build-native.ps1，
+         vswhere 定位 VS C++ 工具链）并构建子模块主库 Kaleidoscope（bin\<Debug|Release>\Kaleidoscope.dll）；
+         Release 下子模块构建自带 Obfuscar 2.2.50 自动混淆（V2.10.12 起，Kit 只混淆
+         Kaleidoscope.Security、保留 public API 名、加密字符串，工具缓存 Tools\obfuscar 已 gitignore）；
       3. 按 -Configuration 构建 Kaleidoscope.UI（net8.0-windows，dotnet build）；
       4. 按 -Configuration 构建主解决方案 CureLine.slnx；
       5. 默认跑全量测试（-SkipTests 可跳过；Release 打包不建议跳过）；
-      6. Release 断言：所有产物里的 Kaleidoscope.dll 必须不含 KX_DEV_LICENSE（否则报错退出）；
+      6. Release 断言：所有产物里的 Kaleidoscope.dll 必须不含 KX_DEV_LICENSE（否则报错退出）、
+         必须是库自动混淆版（KxSecurityNative.dll 明文消失且 LicenseGate/IsProductionAllowed 仍保留），
+         且两程序输出目录必须带原生授权核 KxSecurityNative.dll（与 native 构建产物哈希一致）；
       7. -Pack 时用 ConfuserEx 混淆宿主托管程序集（CureStation.dll / CimGateway.dll /
          CureLine.Core.dll；配置见 tools\confuse_release.crproj：anti tamper + constants +
          ctrl flow + anti ildasm，rename 全局关闭以保 WPF 绑定/JSON/反射按名）；
@@ -28,7 +34,9 @@
          冒烟失败即中止，不发未验证的包；
       9. -Pack 时组装发布包 out\CureLine_V<版本>_<日期>\{CureStation,CimGateway}
          （白名单拷贝：exe/dll/json + runtimes + config.sample.ini；pdb/运行态/机密一律不带），
-         宿主 DLL 替换为混淆产物并逐字节比对断言，对包内 Kaleidoscope.dll 再做一次兜底断言。
+         宿主 DLL 替换为混淆产物并逐字节比对断言，对包内 Kaleidoscope.dll 再做一次兜底断言
+         （无 KX_DEV_LICENSE + 库混淆版指纹），
+         并断言两程序目录都带了原生授权核 KxSecurityNative.dll（且与构建产物哈希一致）。
 
 .PARAMETER Configuration
     Debug（默认，开发自测，子模块含开发授权兜底）或 Release（发布，兜底整段剔除）。
@@ -129,11 +137,38 @@ function Test-CleanOfDevLicense([string]$path) {
     return $true
 }
 
+# ---------------------------------------------------------------- 库自动混淆探测
+<#
+    判据（V0.0.122 / 子模块 kaleidoscope V2.10.12 起，库 Release 构建自带 Obfuscar 混淆）：
+      · 内部加载的 "KxSecurityNative.dll" 字符串被 HideStrings 加密 → ASCII + UTF-16LE 双偏移均消失；
+      · 内部 P/Invoke 封装类型名 "KxNative" 被重命名 → ASCII + UTF-16LE 双偏移均消失；
+      · 公开 API 名 "LicenseGate" / "IsProductionAllowed" 必须保留（KeepPublicApi=true，宿主按名引用）。
+    返回 $true = 是库混淆版且公开 API 完好；Debug 明文产物预期返回 $false。
+#>
+function Test-ObfuscatedSecurity([string]$path) {
+    if (-not (Test-Path $path)) { Fail "断言目标不存在：$path" }
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $ascii = [Text.Encoding]::ASCII.GetString($bytes)
+    if (-not $ascii.Contains('LicenseGate')) { return $false }
+    if (-not $ascii.Contains('IsProductionAllowed')) { return $false }
+    if ($ascii.Contains('KxSecurityNative.dll') -or $ascii.Contains('KxNative')) { return $false }
+    foreach ($off in 0, 1) {
+        if ($bytes.Length -le $off) { continue }
+        $len = [int]([Math]::Floor(($bytes.Length - $off) / 2)) * 2
+        if ($len -lt 2) { continue }
+        $t = [Text.Encoding]::Unicode.GetString($bytes, $off, $len)
+        if ($t.Contains('KxSecurityNative.dll') -or $t.Contains('KxNative')) { return $false }
+    }
+    return $true
+}
+
 # ---------------------------------------------------------------- 混淆（ConfuserEx）
 <#
     为什么发版必须混淆：宿主 DLL 里是完整业务逻辑与授权接线（LicenseHost），不混淆等于
-    源码裸奔。防护组合与子模块 kaleidoscope 发版链同一套口径（anti tamper/constants/
-    ctrl flow/anti ildasm，rename 全局关闭——WPF 绑定、Newtonsoft.Json、测试反射全按名）。
+    源码裸奔。宿主侧用 ConfuserEx（anti tamper/constants/ctrl flow/anti ildasm，rename
+    全局关闭——WPF 绑定、Newtonsoft.Json、测试反射全按名）；子模块 Kaleidoscope.dll 自身
+    由库 Release 构建自动 Obfuscar 混淆（V2.10.12 起，只 Security、保留 public API 名），
+    两者互补、不用在 ConfuserEx 配置里重复列 Kaleidoscope.dll。
     【模块口径】.NET 8 的 exe 是原生 apphost（不含 IL），真正混淆的是同名托管 DLL：
       CureStation.dll / CimGateway.dll / CureLine.Core.dll；apphost exe 原样保留。
     【probe】ConfuserEx 是 .NET Framework 程序，解析 net8 引用需要把 .NET 8 运行时
@@ -361,8 +396,15 @@ if (-not $msbuild) {
 }
 Write-Ok $msbuild
 
-# ---------------------------------------------------------------- 2. 子模块主库
-Write-Step ("2/9 构建子模块 Kaleidoscope（net472，" + $Configuration + "）")
+# ---------------------------------------------------------------- 2. 原生授权核 + 子模块主库
+Write-Step ("2/9 构建原生授权核 KxSecurityNative 与子模块 Kaleidoscope（" + $Configuration + "）")
+$nativeScript = Join-Path $repoRoot 'scripts\build-native.ps1'
+& powershell -NoProfile -ExecutionPolicy Bypass -File $nativeScript -Configuration $Configuration -Force
+if ($LASTEXITCODE -ne 0) { Fail "原生授权核构建失败（exit=$LASTEXITCODE）" }
+$nativeDll = Join-Path $repoRoot ("native\KxSecurityNative\bin\$Configuration\KxSecurityNative.dll")
+if (-not (Test-Path $nativeDll)) { Fail "原生授权核产物缺失：$nativeDll" }
+Write-Ok ("产出 " + $nativeDll)
+
 $subProj = Join-Path $repoRoot 'extern\kaleidoscope\Kaleidoscope\Kaleidoscope.csproj'
 & $msbuild $subProj "/p:Configuration=$Configuration" /p:Platform=AnyCPU /t:Build /nologo /v:m
 if ($LASTEXITCODE -ne 0) { Fail "子模块主库构建失败（exit=$LASTEXITCODE）" }
@@ -395,7 +437,7 @@ if ($SkipTests) {
 }
 
 # ---------------------------------------------------------------- 6. Release 无兜底断言
-Write-Step '6/9 发布红线断言（Kaleidoscope.dll 不得含 KX_DEV_LICENSE）'
+Write-Step '6/9 发布红线断言（无 KX_DEV_LICENSE + Release 为库自动混淆版）'
 $probeTargets = @(
     $subDll,
     (Join-Path $repoRoot ("src\CureStation\bin\$Configuration\net8.0-windows\Kaleidoscope.dll")),
@@ -404,14 +446,26 @@ $probeTargets = @(
 foreach ($t in $probeTargets) {
     if (-not (Test-Path $t)) { Fail "断言目标不存在：$t" }
     $clean = Test-CleanOfDevLicense $t
+    $obf = Test-ObfuscatedSecurity $t
     if ($Configuration -eq 'Release') {
         if (-not $clean) { Fail "Release 产物含开发授权兜底（KX_DEV_LICENSE）：$t —— 检查 HintPath 是否被改回 bin\Debug" }
-        Write-Ok ("无兜底  " + $t.Replace($repoRoot + '\', ''))
+        if (-not $obf) { Fail "Release 的 Kaleidoscope.dll 不是库混淆版（KxSecurityNative.dll/KxNative 仍明文或公开名丢失）：$t —— 检查子模块 Release 构建是否执行了 Tools\obfuscate-release.ps1" }
+        Write-Ok ("无兜底+已混淆  " + $t.Replace($repoRoot + '\', ''))
     } else {
-        # Debug 含兜底是预期（开发便利），仅提示不作为失败
+        # Debug 明文 + 含兜底是预期（开发便利），仅提示不作为失败
         $tip = if ($clean) { '无兜底（异常：Debug 应含兜底，请核对子模块 Debug 产物）' } else { '含开发授权兜底（Debug 预期）' }
-        Write-Host ("  [INFO] " + $tip + "  " + $t.Replace($repoRoot + '\', ''))
+        $obfTip = if ($obf) { '已混淆（异常：Debug 应保持明文便于排障）' } else { '明文未混淆（Debug 预期）' }
+        Write-Host ("  [INFO] " + $tip + " + " + $obfTip + "  " + $t.Replace($repoRoot + '\', ''))
     }
+}
+
+# 原生授权核存在性 + 一致性断言（V2.10.10 授权核下沉 native：缺 DLL 或旧 DLL = 授权按未激活锁死）
+$nativeHash = (Get-FileHash $nativeDll).Hash
+foreach ($prog in @('CureStation', 'CimGateway')) {
+    $t = Join-Path $repoRoot ("src\$prog\bin\$Configuration\net8.0-windows\KxSecurityNative.dll")
+    if (-not (Test-Path $t)) { Fail "程序输出目录缺少原生授权核：$t" }
+    if ((Get-FileHash $t).Hash -ne $nativeHash) { Fail "程序输出里的 KxSecurityNative.dll 与 native 构建产物不一致：$t" }
+    Write-Ok ("原生核  " + $t.Replace($repoRoot + '\', ''))
 }
 
 # ---------------------------------------------------------------- 7. 混淆 + 8. 冒烟（仅 -Pack）
@@ -467,6 +521,21 @@ if ($Pack) {
             if ((Get-FileHash (Join-Path $dst $of)).Hash -ne (Get-FileHash (Join-Path $obfOut $of)).Hash) {
                 Fail "包内 $of 与混淆产物不一致：$dst\$of"
             }
+        }
+
+        # 原生授权核必带（V2.10.10 授权核下沉原生）：缺 DLL 现场授权按未激活锁死；且须与构建产物一致
+        if (-not (Test-Path (Join-Path $dst 'KxSecurityNative.dll'))) {
+            Fail ("发布包缺少原生授权核：" + $dst + "\KxSecurityNative.dll")
+        }
+        if ((Get-FileHash (Join-Path $dst 'KxSecurityNative.dll')).Hash -ne $nativeHash) {
+            Fail ("发布包内 KxSecurityNative.dll 与 native 构建产物不一致：" + $dst)
+        }
+
+        # 包内 Kaleidoscope.dll 必须是库自动混淆版（防子模块被换回旧 plain 产物）
+        $packKs = Join-Path $dst 'Kaleidoscope.dll'
+        if (-not (Test-Path $packKs)) { Fail ("发布包缺少 Kaleidoscope.dll：" + $dst) }
+        if (-not (Test-ObfuscatedSecurity $packKs)) {
+            Fail ("发布包内 Kaleidoscope.dll 不是库混淆版（KxSecurityNative.dll/KxNative 仍明文或公开名丢失）：" + $packKs)
         }
 
         # 包内二次断言：扫全部 DLL（不只 Kaleidoscope——宿主侧将来若误引 Debug-only

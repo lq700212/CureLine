@@ -2,19 +2,25 @@
 // LicenseHost：软件授权宿主接线层（CureLine ⇄ Kaleidoscope.Security 唯一接入口）
 //
 // 干什么：V0.0.62 起授权体系的"真源"整体收口到通讯子模块 Kaleidoscope.Security
-//   （LicenseGate 门禁 + LicenseCodec 编解码 + LicenseBridges 桥 + LicenseStateIni
-//   落盘，与 HJVision/GYZVision 同一套下沉代码，算法与已签发激活码逐字节兼容）。
+//   （V2.10.10 起授权核已下沉原生 DLL：设备指纹 / ECDSA 验签 / 状态机 / 防回拨
+//   水位全在 exe 同目录的 KxSecurityNative.dll 内完成，托管侧 LicenseGate 只是
+//   P/Invoke 薄封装，反编译看不到判定逻辑；算法与已签发激活码逐字节兼容）。
 //   本类负责两件事：
-//     ① 把"宿主才有答案"的覆盖点一次性注入子模块（产品隔离、注册表根、演示桥、
-//       SQLite 水位桥）——只有这里允许出现 Kaleidoscope 覆盖点赋值；子模块缺省
-//       值是 HuaJiVision 口径，不经 Setup 直接用会把 CureLine 的码判成别家产品；
+//     ① 把"宿主才有答案"的覆盖点一次性注入子模块（产品隔离、注册表根）——只有这里
+//       允许出现 Kaleidoscope 覆盖点赋值；子模块缺省值是 HuaJiVision 口径，不经
+//       Setup 直接用会把 CureLine 的码判成别家产品；
 //     ② 替补子模块没有的宿主侧能力：顶栏短文案/长文案/详情文案（沿用本项目
-//       既有 UI 口径，含演示模式措辞）与授权状态"边沿事件"（子模块 Refresh 无
-//       事件，宿主在唯一的 Refresh 口包一层差分触发）。
+//       既有 UI 口径，含演示模式措辞）、演示模式（Simulate=1）叠加放行与授权状态
+//       "边沿事件"（子模块 Refresh 无事件，宿主在唯一的 Refresh 口包一层差分触发）。
+//       【演示模式为什么在宿主】：V2.10.10 原生授权核刻意移除了 LicenseBridges 的
+//       mock 放行开关（公开静态委托=任意代码可注入放行，属可利用面）；演示模式是
+//       本项目的联调口径，由宿主 IsSimulated 现读 config.ini [setting] Simulate=1
+//       并在 IsProductionAllowed/文案/Refresh 出口叠加，不传进原生核。
 // 怎么改：
-//   · 门禁判定/激活/防回拨/指纹/挑战值逻辑一律改 kaleidoscope/
-//     Kaleidoscope/Security/LicenseGate.cs（子模块回归探针在它的 acceptance-test
-//     技能里），本文件只许加文案/接线，禁止 copy 判定逻辑——两处各抄一份必然漂移；
+//   · 门禁判定/激活/防回拨/指纹/挑战值逻辑一律改原生核源码（native/KxSecurityNative
+//     由 scripts/build-native.ps1 构建）或子模块薄封装 LicenseGate.cs（子模块回归
+//     探针在它的 acceptance-test 技能里）；本文件只许加文案/接线，禁止 copy 判定
+//     逻辑——两处各抄一份必然漂移；
 //   · 两个 App / 两个主窗 VM / 激活窗 VM / 签发工具都经本类 API，谁也不许直接
 //     `using Kaleidoscope.Security` 绕过（签发工具例外：它站在厂商端，只用编码）。
 //
@@ -25,15 +31,18 @@
 //   · 授权记录+水位 ini：exe\MainSetting\LicenseState.ini（子模块缺省路径，
 //     不再写 config\config.ini [License]——运行时商业数据与现场配置文件分离，
 //     LicenseState.ini 属 .gitignore 排除项；换机/清目录后重新激活一次即可）；
-//   · 防回拨水位三存储 = LicenseState.ini [License]/WaterMark
+//   · 防回拨水位（V2.10.10 起在原生核内）= LicenseState.ini [License]/WaterMark
 //     + HKCU\Software\CureLine\License（注册表根保持本项目口径）
-//     + SQLite app_meta 键 LicenseWaterMark（经桥回到本项目 SqliteHelper 设施，
-//     与旧口径同表同键，已推过的水位无缝衔接）；
-//   · 下限 = max(BuiltOnOverride=2026-11-04, exe 文件时间)——子模块缺省值即本项目
-//     构建日期，无需覆盖。
+//     + 下限 max(BuiltOnOverride=2026-11-04, exe 文件时间)——子模块缺省值即本项目
+//     构建日期，无需覆盖（旧 SQLite app_meta 水位于原生核化后退役，不再消费）。
 //
-// 【演示模式】config.ini [setting] Simulate=1 → 演示桥短路放行（Refresh 步骤 0），
-//   免硬件免激活；激活窗入口 UI 隐藏 + 命令双保险照旧由 UI 层控制。
+// 【演示模式】config.ini [setting] Simulate=1 → 宿主 IsSimulated 现读直判并叠加放行
+//   （Refresh 短路不跑原生核、IsProductionAllowed 恒 true、文案改"演示"），免硬件
+//   免激活；激活窗入口 UI 隐藏 + 命令双保险照旧由 UI 层控制。
+//
+// 【原生 DLL 依赖】KxSecurityNative.dll 必须与 exe 同目录（csproj Content 随
+//   $(Configuration) 从 native/KxSecurityNative/bin/<配置>/ 拷贝）；缺 DLL 时原生核
+//   加载失败 → 从严按未激活锁定（LoadError 进 LastReason），绝不异常放行。
 //
 // 【挑战值（era 派生，V4.4.362 沉库而来）】子模块的挑战值不再是"窗口随机"，而是
 //   按指纹+30 天档确定性派生：同一档内设备码恒定，"永久↔限时"换码直接粘贴新码
@@ -47,7 +56,6 @@
 // =========================================================================
 
 using System;
-using CureLine.Core.Data;
 using CureLine.Core.Infrastructure;
 using Kaleidoscope.Security;
 using LicenseState = Kaleidoscope.Security.LicenseState;
@@ -81,27 +89,22 @@ public static class LicenseHost
         // 状态文件走子模块缺省 exe\MainSetting\LicenseState.ini（口径见类头），
         // 故意不设 StateIniPathOverride——缺省即我们想要的。
 
-        // 演示桥：Simulate=1 免激活放行（读 config.ini 现值，不缓存——配置窗
-        // 热改 Simulate 后下一拍 Refresh 即生效）。
-        LicenseBridges.IsMockLicensedProvider = () =>
-            string.Equals(IniFile.ReadStr(AppPaths.ConfigIni, "setting", "Simulate", "0"),
-                "1", StringComparison.OrdinalIgnoreCase);
-
-        // SQLite 水位桥：回到本项目 SqliteHelper 设施（app_meta 表、键同名
-        // "LicenseWaterMark"，与 V0.0.62 前的同水位物理位置无缝衔接）。
-        LicenseBridges.SqliteWaterMarkGet = key => new SqliteHelper(AppPaths.DatabaseFile).GetMeta(key);
-        LicenseBridges.SqliteWaterMarkSet = (key, value) => new SqliteHelper(AppPaths.DatabaseFile).SetMeta(key, value);
-
         // BuiltOnOverride 缺省 "2026-11-04 00:00" = 本项目 BuiltOn 同值，不覆盖。
     }
 
     // ════════════════ 主门禁转发 ════════════════
 
     /// <summary>生产放行唯一口（演示模式恒 true；试用/永久=true，其余 false）。</summary>
-    public static bool IsProductionAllowed => LicenseGate.IsProductionAllowed();
+    public static bool IsProductionAllowed => IsSimulated || LicenseGate.IsProductionAllowed();
 
-    /// <summary>演示模式是否放行（Simulate=1 桥；激活窗 UI 隐藏与否也用它）。</summary>
-    public static bool IsSimulated => LicenseBridges.IsMockLicensed;
+    /// <summary>
+    /// 演示模式是否放行（现读 config.ini [setting] Simulate=1，不缓存——配置窗热改后
+    /// 下一拍刷新即生效）。V2.10.10 原生核已移除 mock 放行开关，改为宿主自行叠加：
+    /// 激活窗 UI 隐藏/命令禁用/文案都看这里。
+    /// </summary>
+    public static bool IsSimulated =>
+        string.Equals(IniFile.ReadStr(AppPaths.ConfigIni, "setting", "Simulate", "0"),
+            "1", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>当前授权状态（Refresh 重算；启动门禁/巡检/VM 文案消费）。</summary>
     public static LicenseState CurrentState => LicenseGate.CurrentState;
@@ -119,6 +122,13 @@ public static class LicenseHost
     /// </summary>
     public static void Refresh()
     {
+        // 演示模式：免激活直接放行，不调原生核（省掉一次 WMI 指纹/水位写盘，
+        // 与旧版原生 Refresh 步骤 0 短路等价）；退出演示模式后下一拍恢复真实判定。
+        if (IsSimulated)
+        {
+            PublishStateEdge();
+            return;
+        }
         LicenseGate.Refresh();
         PublishStateEdge();
     }
@@ -231,6 +241,7 @@ public static class LicenseHost
     /// <summary>激活窗详情行（LastReason 优先；可用态给操作引导，与既有文案一致）。</summary>
     public static string DetailText()
     {
+        if (IsSimulated) return "当前为演示模式（免激活），现场生产部署请关闭演示模式并完成正式激活。";
         string reason = LastReason ?? "";
         if (!string.IsNullOrEmpty(reason)) return reason;
         return CurrentState switch
