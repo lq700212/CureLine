@@ -130,12 +130,10 @@
                                     <Setter Property="Background" Value="{DynamicResource Brush.TintNotConfigured}"/>
                                     <Setter Property="BorderBrush" Value="{DynamicResource Brush.SlotBorderNotConfigured}"/>
                                 </DataTrigger>
-                                <!-- 悬停：描边提亮（轻反馈，不加动效）。两层结构后悬停判据
-                                     在根容器（内容层覆盖垫层，鼠标事件先到内容层）——
-                                     ElementName 反向联动垫层描边 -->
-                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=SlotCardRoot}" Value="True">
-                                    <Setter Property="BorderBrush" Value="{DynamicResource Brush.CardBorderHover}"/>
-                                </DataTrigger>
+                                <!-- 悬停描边提亮不在这里改（V0.0.126）：本垫层挂了
+                                     BitmapCache，悬停改 BorderBrush 会让缓存失效→重算高斯投影
+                                     （鼠标扫过卡片就卡一下）。改由内容层叠一圈同粗描边浮层实现，
+                                     视觉一致且不碰缓存垫层。 -->
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
@@ -170,6 +168,35 @@
 
                     <!-- ② 卡顶状态头带已随设计图退役（V0.0.35）：胶囊+彩边承接状态语义，留白即层次 -->
 
+                    <!-- ④ 悬停描边浮层（V0.0.126）：画在内容层最底（不碰缓存垫层），
+                         悬停只改这层 BorderBrush；厚度随 Kind 对齐垫层 1/1.5，其余时刻透明。 -->
+                    <Border CornerRadius="{DynamicResource Fn.CardRadius}" IsHitTestVisible="False"
+                            Background="Transparent">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Kind, FallbackValue=Idle}" Value="Gate">
+                                        <Setter Property="BorderThickness" Value="1.5"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind, FallbackValue=Idle}" Value="Curing">
+                                        <Setter Property="BorderThickness" Value="1.5"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind, FallbackValue=Idle}" Value="Done">
+                                        <Setter Property="BorderThickness" Value="1.5"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind, FallbackValue=Idle}" Value="Alarm">
+                                        <Setter Property="BorderThickness" Value="1.5"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsMouseOver, ElementName=SlotCardRoot}" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource Brush.CardBorderHover}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    </Border>
+
                     <!-- ③ 三段内容（设计图 padding ≈ 12 横 10 纵，卡高拉伸均分兜底） -->
                     <Grid Margin="12,10,12,8">
                         <Grid.RowDefinitions>
@@ -182,23 +209,8 @@
                              + 库位码正下方一行=已绑定产品件数（V0.0.97：卡片不再显示
                              产品 SN——一个库位可能有十几个产品，卡片显示不下；
                              完整 SN 去「追溯报表」查，一件一行可检索） -->
-                        <Grid Grid.Row="0" x:Name="SnCardCap" ToolTipService.ShowDuration="12000">
-                            <Grid.ToolTip>
-                                <ToolTip>
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding Title, FallbackValue=A01-上层}"
-                                                   FontWeight="SemiBold"/>
-                                        <!-- 已绑定件数（V0.0.97）：不再显示任何 SN 原文 -->
-                                        <TextBlock Text="{Binding BindingText, FallbackValue=已绑 0 件}"
-                                                   Margin="0,2,0,0"/>
-                                        <TextBlock Text="{Binding SlotStateText, FallbackValue=空闲}"
-                                                   Margin="0,2,0,0"/>
-                                        <TextBlock Text="{Binding GrillText, FallbackValue=L:— R:—, StringFormat=光栅 {0}}"
-                                                   Margin="0,2,0,0"/>
-                                        <TextBlock Text="{Binding LampText, FallbackValue=灭, StringFormat=灯 {0}}"/>
-                                    </StackPanel>
-                                </ToolTip>
-                            </Grid.ToolTip>
+                        <Grid Grid.Row="0" x:Name="SnCardCap" ToolTipService.ShowDuration="12000"
+                              ToolTip="{Binding SlotTip, FallbackValue='A01-上层'}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
@@ -844,6 +856,11 @@
                                 </Button>
                                 <!-- 扫码枪配置=仅 dev 登录后显示（V0.0.77，VM ShowScannerConfigItem）：
                                      未登录/admin/operator 设置下拉里直接没有这一项 -->
+                                <!-- 库位绑定管理（V0.0.125，管理员+）：解绑误扫产品/清空空闲库位绑定/
+                                     解除待放回履历；门禁 Gate(Admin)——operator/未登录设置整钮已禁用 -->
+                                <Button Style="{StaticResource SettingsMenuBtn}" Tag="{StaticResource Geo.Edit}"
+                                        Content="库位绑定" Command="{Binding OpenSlotBindingCommand}" Click="OnMenuClick"
+                                        ToolTip="库位绑定管理（管理员+）：解绑误扫产品 / 清空空闲库位绑定 / 解除待放回履历"/>
                                 <Button Content="扫码枪配置" Command="{Binding OpenScannerConfigCommand}" Click="OnMenuClick"
                                         Tag="{StaticResource Geo.Scanner}"
                                         ToolTip="扫码枪串口参数，保存即生效（开发者专属）">

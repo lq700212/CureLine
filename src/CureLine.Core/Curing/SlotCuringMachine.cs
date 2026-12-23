@@ -823,6 +823,31 @@ public sealed class SlotCuringMachine : IDisposable
     }
 
     /// <summary>
+    /// 该库位本轮固化是否"已开计时且托盘尚未离开"（相位=Curing/Done/Terminated）——
+    /// 放回件"原库位禁回"的判据（V0.0.125）。true=同一盘还没结束，中途取出的产品
+    /// 不能放回原库位（同一盘固化时长必须统一）；false=空闲（上一轮已离架）或
+    /// 新一轮托盘刚放上（WaitingGate，尚未开计时）——此时允许同一产品放回同一
+    /// 格位，按新库位口径走"续接/全新"确认弹窗。
+    ///
+    /// 为什么与 IsSlotOccupied 刻意分开：IsSlotOccupied 含 WaitingGate（用于"在制
+    /// 库位不许再添新产品"，扫码验收时托盘已放上可能正在 WaitingGate）；但正常放回
+    /// 产品时托盘也先放到原库位上（WaitingGate）——若拿 IsSlotOccupied 当"原库位
+    /// 禁回"判据，会把已经离架重放的新一轮错判成"同一盘未结束"，现场永远放不回。
+    /// 线程：任意线程可调（锁内纯读）。
+    /// </summary>
+    public bool IsSlotCuringRunActive(int rack, int level)
+    {
+        lock (_sync)
+        {
+            if (!_slots.TryGetValue((rack, level), out var rt))
+                return false;
+            return rt.Phase == SlotPhase.Curing
+                || rt.Phase == SlotPhase.Done
+                || rt.Phase == SlotPhase.Terminated;
+        }
+    }
+
+    /// <summary>
     /// 人工复位确认（V0.0.69，宿主"报警复位"窗【解除报警】按钮的唯一解除口）：
     /// 报警态的仓位解除报警（红灯灭、黄灯复亮、机台蜂鸣停），计时不动。
     /// 不要求光栅已让空——操作员点按钮=人工确认现场已处理，按钮是权威；

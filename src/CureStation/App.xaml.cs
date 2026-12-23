@@ -56,7 +56,7 @@ public partial class App : Application
         // 覆盖点（桥/桥 provider 都是"用时现读"，不依赖后续装载顺序），随后
         // 立刻后台预热设备指纹（WMI 三查冷启动几百 ms~秒级，此前在 Refresh
         // 首调时同步阻塞 UI 线程；Warmup 钩子库 V1.x 已有但一直没接线）——
-        // 数据库/账号/配置装载与 WMI 并行跑，Refresh 前只等剩余部分。
+        // 启动配置/主题装载与 WMI 并行跑，Refresh 前只等剩余部分。
         LicenseHost.Setup();
         Task warmup = Task.Run(() =>
         {
@@ -64,10 +64,11 @@ public partial class App : Application
                 LicenseHost.Warmup();
         });
 
-        // 数据库与账号（P3.2）：建表（cure_record/users/app_meta 兜底）+ 播种三级预置账号
-        // （空表才播；初始密码只在此一处，上线必须在用户管理窗改掉——包括 dev）。
-        new SqliteHelper(AppPaths.DatabaseFile).EnsureDatabase();
-        OperatorStore.Default.EnsureSeeded("123456", "123456", "dev123");
+        // 数据库与账号（P3.2）：建表（cure_record/operators/app_meta 兜底）+ 播种三级预置账号。
+        // 【启动提速 V0.0.126】原先在这里同步跑在 UI 线程——SQLite 首次加载 + 建表 + 播种
+        // 是冷启动最重的一块（冷盘实测可达 ~0.6s），直接挡住主窗出现。现改为主窗首帧出来
+        // 后由 StartDatabaseBootstrap 后台跑（见 win.Show 之后），登录窗/账号管理窗打开前
+        // 经 WaitDatabaseBootstrap 收口。初始密码只在此一处，上线必须在用户管理窗改掉。
 
         // 启动配置（P3.2 后半）：读 config.ini——语言 + [MES] 6 接口 URL（过账用）
         // + MES 参数记忆（mes_params.json，静态参数的回退源）。ini 缺键自动回填。
@@ -78,7 +79,7 @@ public partial class App : Application
         // 铁律 8：config.sample.ini 同步了该键）。放在授权窗之前：激活窗也用主题键板。
         ThemeManager.ApplyTheme(IniFile.ReadStr(AppPaths.ConfigIni, "setting", "Theme", ThemeManager.DefaultTheme));
 
-        // 指纹预热收口（上限 2s）：正常时 DB/ini 装载的几百 ms 已把 WMI 掩盖，
+        // 指纹预热收口（上限 2s）：正常时启动配置/主题装载已把 WMI 掩盖，
         // 这里基本 0 等待即命中缓存；WMI 服务异常卡死也不拖门禁（超时放行，
         // Refresh 内部缓存未命中自会同步重查并给出失败原因）。
         warmup.Wait(2000);
@@ -117,6 +118,10 @@ public partial class App : Application
         LocalLogService.Write(
             $"渲染层级 Tier={RenderCapability.Tier >> 16}（0=无 GPU 加速，软渲染）; " +
             $"RenderMode={RenderOptions.ProcessRenderMode}");
+        // 数据库建表 + 预置账号播种（V0.0.126 启动提速）：等主窗首帧出来后后台跑
+        // （与界面空闲并行，不跟 MainWindow 的 XAML 解析/首帧抢盘抢 CPU）；
+        // 登录窗/账号窗打开前 WaitDatabaseBootstrap 收口，正常早已完成=0 等待。
+        StartDatabaseBootstrap();
         // 模态弹窗"切后台再切回自动找回"护栏（Core 共享，机制见 ModalForegroundGuard 头注释）
         ModalForegroundGuard.Install(win);
 
@@ -127,6 +132,43 @@ public partial class App : Application
         // 失效必须立刻停程序（授权只许一处判定，见 kaleidoscope LicenseGate /
         // 宿主接线 LicenseHost）。
         StartLicensePatrol();
+    }
+
+    // ---------------------------------------------------------------------
+    // 启动数据库引导（V0.0.126 启动提速）：
+    //   建表 + 预置账号播种（三级预置 operator/admin/dev，初始密码只在此一处）
+    //   原在主窗出现前同步跑在 UI 线程，SQLite 冷加载/建表/播种直接拖慢启动。
+    //   现在主窗首帧出来后后台跑；本机操作员表在两处被消费：
+    //     · 登录窗（DialogService.ShowLogin）——打开前列示在册账号；
+    //     · 用户管理窗（DialogService.ShowAccounts）——门禁已保证先登录过。
+    //   两处都先调 WaitDatabaseBootstrap（正常已跑完=0 等待），失败只写日志不阻登录窗
+    //   （表没建出来时登录窗会按"空账号列表"降级，与原先的静默降级口径一致）。
+    // ---------------------------------------------------------------------
+    private static Task DatabaseBootstrapTask { get; set; } = Task.CompletedTask;
+
+    /// <summary>启动后台建表 + 预置账号播种（幂等；只由 App.OnStartup 调一次）。</summary>
+    private static void StartDatabaseBootstrap()
+    {
+        DatabaseBootstrapTask = Task.Run(() =>
+        {
+            new SqliteHelper(AppPaths.DatabaseFile).EnsureDatabase();
+            OperatorStore.Default.EnsureSeeded("123456", "123456", "dev123");
+        });
+    }
+
+    /// <summary>等待后台数据库引导完成（登录/账号窗打开前调用；失败记日志不抛出）。</summary>
+    public static void WaitDatabaseBootstrap()
+    {
+        try
+        {
+            // 上限 5s：SQLite 正常建表+播种 <1s；盘故障也不能把窗口无限挂住。
+            if (!DatabaseBootstrapTask.Wait(5000))
+                LocalLogService.Write("数据库后台初始化超时（5s），账号/建表可能尚未完成");
+        }
+        catch (Exception ex)
+        {
+            LocalLogService.Write("数据库后台初始化失败：" + ex.GetBaseException().Message);
+        }
     }
 
     /// <summary>

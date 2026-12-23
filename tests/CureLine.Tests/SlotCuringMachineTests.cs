@@ -121,6 +121,46 @@ public class SlotCuringMachineTests
         }
     }
 
+    [Fact(DisplayName = "原库位禁回判据：WaitingGate 不算同一盘未结束，Curing/Done 才算")]
+    public void IsSlotCuringRunActive_OnlyAfterCuringStarted()
+    {
+        // V0.0.125：放回件"原库位禁回"只用本判据（Curing/Done/Terminated）——
+        // 正常放回时托盘已先放到原库位（WaitingGate），不能误判成同一盘未结束；
+        // 而 IsSlotOccupied 仍含 WaitingGate（用于"在制库位不加新产品/不整盘清空"）。
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60, GrillGate = true };
+        var (bus, machine, _) = Make(policy);
+        using (machine)
+        {
+            // 空闲：都不算
+            Assert.False(machine.IsSlotOccupied(1, 1));
+            Assert.False(machine.IsSlotCuringRunActive(1, 1));
+
+            // 托盘刚放上等光栅让空（WaitingGate，未开计时）：占用=true、同一盘未结束=false
+            // 先把左光栅置为被挡（常开剧本 ON=挡），托盘到位才停在 WaitingGate。
+            bus.SetInput(GrillL(1, 1), true);
+            bus.SetInput(Tray(1, 1), true);
+            Assert.Equal(SlotPhase.WaitingGate, machine.GetStatus(1, 1)!.Phase);
+            Assert.True(machine.IsSlotOccupied(1, 1));
+            Assert.False(machine.IsSlotCuringRunActive(1, 1));
+
+            // 光栅让空开计时（Curing）：同一盘未结束=true
+            bus.SetInput(GrillL(1, 1), false);
+            Assert.Equal(SlotPhase.Curing, machine.GetStatus(1, 1)!.Phase);
+            Assert.True(machine.IsSlotCuringRunActive(1, 1));
+
+            // 到点放行（Done，托盘待取）：仍算同一盘未结束
+            machine.Pump(_now.AddMinutes(61));
+            Assert.Equal(SlotPhase.Done, machine.GetStatus(1, 1)!.Phase);
+            Assert.True(machine.IsSlotCuringRunActive(1, 1));
+
+            // 托盘离开回空闲：同一盘已结束
+            bus.SetInput(Tray(1, 1), false);
+            Assert.Null(machine.GetStatus(1, 1));       // Idle 相位快照回 null
+            Assert.False(machine.IsSlotOccupied(1, 1));
+            Assert.False(machine.IsSlotCuringRunActive(1, 1));
+        }
+    }
+
     // ---------- 基本流程 ----------
 
     [Fact]

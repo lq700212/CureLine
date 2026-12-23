@@ -28,7 +28,9 @@ public class SlotBindingTests
         MakeSession(
             Func<string, SlotTakeOutInfo?>? takeOutLookup = null,
             Func<SlotReloadPrompt, SlotReloadChoice>? resumeDecider = null,
-            Func<int, int, bool>? slotOccupiedProvider = null)
+            Func<int, int, bool>? slotOccupiedProvider = null,
+            Func<int, int, bool>? originSlotBusyProvider = null,
+            Action<string>? log = null)
     {
         var now = new DateTimeOffset(2026, 11, 7, 8, 0, 0, TimeSpan.FromHours(8));
         var saved = new List<SlotBindingBook>();
@@ -36,9 +38,11 @@ public class SlotBindingTests
             new SlotBindingBook(),
             clock: () => now,
             persist: book => saved.Add(book),
+            log: log,
             takeOutLookup: takeOutLookup,
             resumeDecider: resumeDecider,
-            slotOccupiedProvider: slotOccupiedProvider);
+            slotOccupiedProvider: slotOccupiedProvider,
+            originSlotBusyProvider: originSlotBusyProvider);
         // 返回"改写当前时间"的委托（闭包捕获同一个 now 变量）。
         return (session, saved, value => now = value);
     }
@@ -194,21 +198,79 @@ public class SlotBindingTests
         Assert.Equal(new[] { "SN-1" }, session.Get(1, 1)!.ProductCodes.ToArray());
     }
 
-    [Fact(DisplayName = "扫码绑定_放回件不许放回原库位")]
+    [Fact(DisplayName = "扫码绑定_原库位本轮未结束不许放回原库位")]
     public void Session_ReturnToOrigin_Blocked()
     {
+        // V0.0.125：只有"原库位本轮已开计时且托盘未离开"（originSlotBusyProvider
+        // true=Curing/Done/Terminated）才拦；同一盘未结束塞回原库位会让同盘固化
+        // 时长不统一（工艺红线）。
         var (session, _, _) = MakeSession(
             takeOutLookup: sn => sn == "SN-R" ? new SlotTakeOutInfo
             {
                 ProductSn = "SN-R", Rack = 2, Level = 1, CuredMinutes = 480,
-            } : null);
+            } : null,
+            originSlotBusyProvider: (rack, level) => rack == 2 && level == 1);
 
         session.Handle("B02");   // B02 = 架 2 层 1（=取出的原库位）
         var outcome = session.Handle("SN-R");
 
         Assert.Equal(ScanOutcomeKind.ReturnToOriginBlocked, outcome.Kind);
-        Assert.Contains("不能放回本库位", outcome.Message);
+        Assert.Contains("原库位本轮固化尚未结束", outcome.Message);
         Assert.Equal(0, session.ProductCount(2, 1));
+    }
+
+    [Fact(DisplayName = "扫码绑定_原库位已空闲_允许放回原库位并问口径（消死锁）")]
+    public void Session_ReturnToOrigin_WhenOriginIdle_AsksBasisAndBinds()
+    {
+        // V0.0.125 消死锁：原库位已离架空闲（或新一轮托盘刚放上的 WaitingGate）——
+        // originSlotBusyProvider=false → 放行进入续接/全新口径确认；绑定成功后
+        // 追溯库 AddBound 清待放回台账，同一产品可正常放回同一格位。
+        SlotReloadPrompt? seen = null;
+        var (session, saved, _) = MakeSession(
+            takeOutLookup: sn => sn == "SN-R" ? new SlotTakeOutInfo
+            {
+                ProductSn = "SN-R", Rack = 2, Level = 1, CuredMinutes = 480,
+            } : null,
+            resumeDecider: prompt => { seen = prompt; return SlotReloadChoice.Resume; },
+            // 原库位空闲：同一盘没在固化（false）
+            originSlotBusyProvider: (_, _) => false);
+
+        session.Handle("B02");
+        var outcome = session.Handle("SN-R");
+
+        Assert.Equal(ScanOutcomeKind.ProductBound, outcome.Kind);
+        Assert.NotNull(seen);
+        Assert.True(seen!.IsOriginLocation);                 // 本次就是放回原库位
+        Assert.Equal("B02", seen.LocationCode);
+        Assert.Equal("B02", seen.PreviousLocationCode);
+        Assert.Equal(new[] { "SN-R" }, session.Get(2, 1)!.ProductCodes.ToArray());
+        Assert.Equal(480, session.GetResumeBaselineMinutes(2, 1));
+        Assert.Contains(saved[^1].Bindings, b => b.Rack == 2 && b.Level == 1 &&
+            b.ProductCodes.Contains("SN-R"));
+    }
+
+    [Fact(DisplayName = "扫码绑定_原库位新一轮WaitingGate_按新库位口径放行")]
+    public void Session_ReturnToOrigin_NewRoundWaitingGate_AllowedAndFreshChoice()
+    {
+        // 原库位已离架、新一轮托盘刚放上（WaitingGate，未开计时）→
+        // originSlotBusyProvider=false；若操作员在口径弹窗选"完全重新开始"→ 按全新件。
+        SlotReloadPrompt? seen = null;
+        var (session, _, _) = MakeSession(
+            takeOutLookup: sn => sn == "SN-R" ? new SlotTakeOutInfo
+            {
+                ProductSn = "SN-R", Rack = 2, Level = 1, CuredMinutes = 480,
+            } : null,
+            resumeDecider: prompt => { seen = prompt; return SlotReloadChoice.Fresh; },
+            originSlotBusyProvider: (_, _) => false);
+
+        session.Handle("B02");
+        var outcome = session.Handle("SN-R");
+
+        Assert.Equal(ScanOutcomeKind.ProductBound, outcome.Kind);
+        Assert.True(seen!.IsOriginLocation);
+        Assert.Equal(SlotCureBasis.Fresh, session.Get(2, 1)!.CureBasis);
+        Assert.Equal(0, session.GetResumeBaselineMinutes(2, 1));
+        Assert.Equal(0, session.GetProductPriorMinutes(2, 1, "SN-R"));
     }
 
     [Fact(DisplayName = "扫码绑定_放回新库位时弹窗问口径（续接=累计达标）")]
@@ -365,6 +427,136 @@ public class SlotBindingTests
         Assert.True(session.Remove(7, 2));   // G08 = 架 7 层 2
         Assert.Null(session.Get(7, 2));
         Assert.False(session.Remove(7, 2));  // 重复清除 no-op
+    }
+
+    // ---------------- 人工解绑（V0.0.125：产品级移除 / 空闲库位整盘清空） ----------------
+
+    [Fact(DisplayName = "解绑_逐件移除产品_剩余保留_最后一件事删记录")]
+    public void Session_RemoveProduct_KeepsRemainingAndDropsEmptyRecord()
+    {
+        var logs = new List<string>();
+        var (session, saved, _) = MakeSession(log: logs.Add);
+        session.Handle("A01");
+        session.Handle("SN-1");
+        session.Handle("SN-2");
+        session.Handle("A01");   // 上料确认
+
+        Assert.Equal(SlotUnbindResult.Removed, session.RemoveProduct(1, 1, "SN-2"));
+        Assert.Equal(new[] { "SN-1" }, session.Get(1, 1)!.ProductCodes.ToArray());
+        Assert.True(session.IsLoadConfirmed(1, 1));         // 剩余产品照旧在上料态
+        Assert.Contains(saved[^1].Bindings, b => b.Rack == 1 && b.Level == 1 &&
+            b.ProductCodes.SequenceEqual(new[] { "SN-1" }));
+        Assert.Contains(logs, m => m.Contains("移除产品 SN-2"));
+
+        // 移除不存在的产品 → NotFound，绑定不动
+        Assert.Equal(SlotUnbindResult.NotFound, session.RemoveProduct(1, 1, "SN-NOPE"));
+        Assert.Equal(new[] { "SN-1" }, session.Get(1, 1)!.ProductCodes.ToArray());
+
+        // 移除最后一件事 → 整条记录删除（库位回未绑定，可重新扫码开始新一轮）
+        Assert.Equal(SlotUnbindResult.Removed, session.RemoveProduct(1, 1, "SN-1"));
+        Assert.Null(session.Get(1, 1));
+        Assert.Equal(0, session.ProductCount(1, 1));
+        Assert.DoesNotContain(saved[^1].Bindings, b => b.Rack == 1 && b.Level == 1);
+        Assert.Equal(ScanOutcomeKind.LocationAccepted, session.Handle("A01").Kind);
+    }
+
+    [Fact(DisplayName = "解绑_在制库位允许逐件移除误扫产品")]
+    public void Session_RemoveProduct_InProgressSlot_StillAllowed()
+    {
+        // 在制只禁"整盘清空"；逐件撤销误扫绑定不改状态机计时 → 任何状态都允许
+        bool occupied = false;
+        var (session, _, _) = MakeSession(slotOccupiedProvider: (_, _) => occupied);
+        session.Handle("A01");
+        session.Handle("SN-1");
+        session.Handle("SN-2");
+        occupied = true;
+
+        Assert.Equal(SlotUnbindResult.Removed, session.RemoveProduct(1, 1, "SN-1"));
+        Assert.Equal(new[] { "SN-2" }, session.Get(1, 1)!.ProductCodes.ToArray());
+    }
+
+    [Fact(DisplayName = "解绑_移除续接件后重算库位口径（剩续接=Resume/剩全新=Fresh/清空=删）")]
+    public void Session_RemoveProduct_RecomputesCureBasis()
+    {
+        var (session, _, _) = MakeSession(
+            takeOutLookup: sn => new SlotTakeOutInfo
+            {
+                ProductSn = sn, Rack = 2, Level = 1, CuredMinutes = 480,
+            },
+            resumeDecider: _ => SlotReloadChoice.Resume);
+
+        session.Handle("C03");       // 架3层1
+        session.Handle("SN-R1");     // 首个续接件定档 Resume（弹窗）
+        session.Handle("SN-R2");     // 第二个续接件（库位已是 Resume，不再弹）
+        Assert.Equal(SlotCureBasis.Resume, session.Get(3, 1)!.CureBasis);
+
+        // 移除一个续接件 → 剩余仍是续接口径；前段字典同步清掉该 SN
+        Assert.Equal(SlotUnbindResult.Removed, session.RemoveProduct(3, 1, "SN-R1"));
+        var rec = session.Get(3, 1)!;
+        Assert.Equal(SlotCureBasis.Resume, rec.CureBasis);
+        Assert.False(rec.ResumePriorMinutes.ContainsKey("SN-R1"));
+        Assert.True(rec.ResumePriorMinutes.ContainsKey("SN-R2"));
+        Assert.Equal(480, session.GetResumeBaselineMinutes(3, 1));
+
+        // 移除最后一个续接件 → 整条记录删除
+        Assert.Equal(SlotUnbindResult.Removed, session.RemoveProduct(3, 1, "SN-R2"));
+        Assert.Null(session.Get(3, 1));
+    }
+
+    [Fact(DisplayName = "解绑_整盘清空空闲库位允许且落盘")]
+    public void Session_ClearSlot_IdleSlot_RemovedAndPersisted()
+    {
+        var logs = new List<string>();
+        var (session, saved, _) = MakeSession(log: logs.Add);
+        session.Handle("A01");
+        session.Handle("SN-1");
+        session.Handle("SN-2");
+        session.Handle("A01");
+        Assert.Equal(SlotCureBasis.Fresh, session.Get(1, 1)!.CureBasis);
+
+        Assert.Equal(SlotUnbindResult.Removed, session.ClearSlot(1, 1));
+        Assert.Null(session.Get(1, 1));
+        Assert.DoesNotContain(saved[^1].Bindings, b => b.Rack == 1 && b.Level == 1);
+        Assert.Contains(logs, m => m.Contains("整盘绑定已清空"));
+
+        Assert.Equal(SlotUnbindResult.NotFound, session.ClearSlot(1, 1));   // 重复清 → NotFound
+    }
+
+    [Fact(DisplayName = "解绑_在制库位禁止整盘清空（红线：不能绕过同盘固化时间统一）")]
+    public void Session_ClearSlot_OccupiedSlot_Blocked()
+    {
+        bool occupied = false;
+        var logs = new List<string>();
+        var (session, saved, _) = MakeSession(
+            slotOccupiedProvider: (_, _) => occupied, log: logs.Add);
+        session.Handle("A01");
+        session.Handle("SN-1");
+        session.Handle("SN-2");
+        occupied = true;   // 状态机：托盘在架且已进入固化流程（含 WaitingGate/Curing/Done/Terminated）
+
+        int before = saved.Count;
+        Assert.Equal(SlotUnbindResult.BlockedOccupied, session.ClearSlot(1, 1));
+        Assert.Equal(new[] { "SN-1", "SN-2" }, session.Get(1, 1)!.ProductCodes.ToArray());
+        Assert.Equal(before, saved.Count);                  // 未落盘改动
+        Assert.Contains(logs, m => m.Contains("禁止整盘清空"));
+
+        // 同一在制库位仍允许逐件移除
+        Assert.Equal(SlotUnbindResult.Removed, session.RemoveProduct(1, 1, "SN-1"));
+        Assert.Equal(new[] { "SN-2" }, session.Get(1, 1)!.ProductCodes.ToArray());
+    }
+
+    [Fact(DisplayName = "解绑_尚未扫产品时清空库位_回等库位码")]
+    public void Session_ClearSlot_WhileWaitingProduct_ResetsPending()
+    {
+        var (session, _, _) = MakeSession();
+        session.Handle("D05");
+        session.Handle("SN-1");
+        Assert.Equal(SlotBindingPhase.WaitingProduct, session.Phase);
+
+        // 清空前会话正在等待该库位（D05 里还有 SN-1）；清空后记录删除并回等库位码
+        // ——注意：ClearSlot 只在空闲库位允许；空记录（未扫产品）同样可清。
+        Assert.Equal(SlotUnbindResult.Removed, session.ClearSlot(4, 2));
+        Assert.Equal(SlotBindingPhase.WaitingLocation, session.Phase);
     }
 
     [Fact(DisplayName = "扫码绑定_快照按架层升序且脱离内存对象")]

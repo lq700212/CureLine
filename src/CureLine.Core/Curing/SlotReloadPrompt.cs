@@ -52,8 +52,16 @@ public sealed class SlotReloadPrompt
     /// <summary>本次要放进去的库位层号（1~3）。</summary>
     public int Level { get; set; }
 
-    /// <summary>该产品被取出时的原库位显示码（放回原库位是被禁止的，这里只作说明）。</summary>
+    /// <summary>该产品被取出时的原库位显示码（A01~J12；仅同一盘未结束时禁放回原库位）。</summary>
     public string PreviousLocationCode { get; set; } = "";
+
+    /// <summary>
+    /// 本次放回的库位是否就是原库位（显示码相同）——原库位上一轮已离架/空闲时
+    /// 允许同一产品按"新库位口径"放回同一格位；弹窗文案据此改口（"原库位上一轮
+    /// 已结束，本次放回库位 X"），续接/全新的选择逻辑不变（V0.0.125）。
+    /// </summary>
+    public bool IsOriginLocation =>
+        !string.IsNullOrEmpty(LocationCode) && LocationCode == PreviousLocationCode;
 
     /// <summary>该产品被取出时**累计**已固化分钟（续接的基准）。</summary>
     public int PriorMinutes { get; set; }

@@ -2,6 +2,201 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.126（2026-12-23，确认/提示弹窗统一自绘风格 + 启动/界面卡顿优化）
+
+- **背景**：① 库位绑定管理窗【解除待放回】弹出的确认框是原生 `MessageBox`
+  （系统灰底方框+蓝问号），与软件圆角主题弹窗风格完全不搭（用户截图要求改同风格）；
+  ② 用户反馈"固化程控编译启动后总是感觉有点卡"——复测定位：启动链路有同步 DB/
+  建表重活、首帧 30 卡模板过重且悬停会打破投影缓存，另每拍重复拼字符串。
+- **① 确认/提示弹窗统一软件风格（自绘，去原生 MessageBox）**：
+  - 新增 `ConfirmWindow`（继承 `ChromeDialogWindow` 圆角骨架，品牌蓝渐变标题条+
+    主题键 `Brush.Fresh.*`+ `FreshButton`/`FreshPrimaryButton`）+ `ConfirmDialogViewModel`
+    （确认=取消+确定；纯提示=单【知道了】）。`DialogService.Confirm` / `ShowMessage`
+    全部改走它，不再调 `MessageBox.Show`（嵌套模态时 Owner 取当前活动窗，确认框不会
+    被父弹窗盖住；✕/Esc=取消，主按钮 IsDefault 回车=确认；后台线程调用兜底封送 UI）。
+  - `App.WaitDatabaseBootstrap` 挂接：登录窗/用户管理窗打开前等待后台建表播种收口。
+  - 测试：`ConfirmDialogTests` 4 例锁确认/取消/单按钮/标题兜底。
+  - GUI 冒烟（临时目录 dev 登录→设置→库位绑定→待放回产品→解除）：确认框渲染与
+    软件其它弹窗同族（蓝标题条/圆角/底栏取消+蓝色确定），点【确定】执行解除并回刷
+    列表（2 件→1 件+底栏绿字），Esc 可取消关窗——截图目检通过（临时件已清）。
+- **② 启动/界面卡顿定位与优化**：
+  - **实测定位**（Dev Debug，Win32 `SendMessageTimeout(WM_NULL)` + 分段打点）：
+    进程起→主窗出现约 1.1~1.8s（波动来自冷盘/系统负载；进程起→OnStartup ~0.4s、
+    授权指纹/校验 ~0.1~0.3s、MainViewModel 构造 ~0.1~0.4s、MainWindow 解析 ~0.17s、
+    `Show` 首帧 ~0.6s 其中 30 卡构建约 0.25s+WPF/D3D 首帧基线 ~0.35s）；空闲/悬停
+    UI 线程 WM_NULL 平均 0.5ms、最大 ~10ms，500ms 拍单次 0.15~0.9ms——**不是刷新
+    定时器卡，也不是内存/句柄问题**。真凶是启动期同步重活 + 卡片模板细节：
+    `OperatorStore.EnsureSeeded`+`EnsureDatabase` 同步挡在主窗前（暖盘 ~80ms、冷盘
+    实测 ~0.57s）；`SlotProductTraceStore.EnsureSchema` 同步跑 UI 线程（~20ms 暖/
+    ~0.17s 冷）；每卡内嵌 5 个 TextBlock 的 ToolTip（30 卡=150 元素+绑定随首帧建出）；
+    悬停描边改在挂了 `BitmapCache` 的投影垫层上→鼠标扫过就缓存失效重算高斯投影；
+    Idle 计划文本/大数字文本每拍无条件重拼分配字符串。
+  - **启动 DB 引导下沉**：`App.OnStartup` 删掉主窗前的 `EnsureDatabase`+
+    `EnsureSeeded`，改在主窗首帧后 `StartDatabaseBootstrap()` 后台跑（不抢首帧
+    XAML 解析/渲染的盘与 CPU）；`DialogService.ShowLogin`/`ShowAccounts` 入口
+    `WaitDatabaseBootstrap()` 收口（正常 0 等待；超时/失败只记日志不拦窗）。
+  - **追溯库后台建表 + 惰性兜底**：`MainViewModel` 构造把 `EnsureSchema` 与
+    `LoadTakeOutIndex` 合入同一后台任务（UI 线程零 DB IO）；`SlotProductTraceStore`
+    新增 `_schemaGate`/`_schemaReady` 与 `EnsurePrepared()`——所有 DB 公共方法入口
+    未建表就先补建（幂等），保证扫码事件抢先到达也不会撞"no such table"；新增 1 例
+    测试锁此语义。
+  - **卡片轻量化**：ToolTip 五段合并为 VM 单字符串 `SlotTip`（`Refresh` 内容变化
+    才重拼，XAML 单绑定替代 5 个 TextBlock；文案逐行与原五段一致）；悬停描边从
+    投影垫层挪到内容层透明浮层边框（厚度随 Kind 对齐 1/1.5，不碰 `BitmapCache`
+    缓存，视觉同旧）；`RackSlotViewModel` 大数字/副文按"分钟值+单位"缓存命中跳过
+    重拼，`PlanText` 按"分钟+单位"缓存。
+  - **验证**：`dotnet build` 0 警告 0 错误；全量 **713/713** 通过；温盘复测 VM 构造
+    少 ~20~30ms（启动总时长仍受冷盘/WPF 首帧基线影响，已把可控同步重活全部移出
+    主窗出现前路径）；GUI 目检卡片/悬停/提示正常、Mock 流程渲染正常。
+- **文档同步**：AGENTS（关键文件/测试基线 713/启动性能口径）、README（徽章/示例/
+  说明）、培训文档内部手册测试基线 713 并重转 PDF（`check_docs.py --pdf` ALL PASS、
+  `check_config.py` 退出码 0）。
+
+## V0.0.125（2026-12-23，库位绑定管理（管理员+解绑）+ 原库位禁回适用范围消死锁）
+
+- **需求/背景**：现场测试反馈"把一个产品和库位绑定后，拿出来后续怎么也无法重复
+  放入该库位"。根因两条：① 放回件"禁放回原库位"写成终身禁回——待放回台账只在
+  `AddBound` 成功后才清，而放回原库位在 `BindProduct` ① 就被拦、永远到不了
+  `AddBound`（死锁）；② 库位在制（状态机占用）时绑定簿已清/未清状态下没有人工解绑
+  入口，且误扫无法撤销（整盘清空也被占用闸拦）。用户拍板两项都做：
+  **先修原库位禁回适用范围消死锁 + 提供分类解绑（不做万能删绑）**。
+- **① 原库位禁回适用范围（消死锁）**：
+  - `SlotCuringMachine.IsSlotCuringRunActive(rack,level)`：判"本轮固化已开计时且
+    托盘未离开"（`Curing`/`Done`/`Terminated`）——**不含 WaitingGate**（与
+    `IsSlotOccupied` 刻意分开：正常放回时托盘已先放到原库位，处于 WaitingGate，
+    不能误判成同一盘未结束；`IsSlotOccupied` 仍含 WaitingGate，服务"在制库位
+    不许加新产品 / 不许整盘清空"）。
+  - `SlotBindingSession` 新增构造可选参 `originSlotBusyProvider`（宿主注入
+    `IsSlotCuringRunActive`；Core/测试缺省 null=恒否）。`BindProduct` ① 仅当
+    "原库位==当前库位且 `originSlotBusyProvider`=true" 才返回 `ReturnToOriginBlocked`;
+    原库位已离架空闲/新一轮 WaitingGate 放行进入续接/全新口径确认弹窗——绑定成功
+    `ProductBound` → 追溯库 `AddBound` 清待放回台账（死锁消除）。
+  - `SlotReloadPrompt.IsOriginLocation`（`LocationCode == PreviousLocationCode`）+
+    `SlotReloadViewModel` 文案改口："原库位上一轮已结束，本次仍放回库位 X…"；
+    新库位文案不变。
+  - 宿主 `MainViewModel` 两处 `SlotBindingSession` 装配（InitScanner /
+    ApplyScannerOptions）注入 `originSlotBusyProvider`；`ReturnToOriginBlocked`
+    拦截弹窗文案改为“原库位本轮固化未结束…请放其他空库位，等原库位离架空闲后
+    同一产品可放回原库位并弹口径窗”。
+- **② 解绑功能（管理员+，分两类）**：
+  - **库位绑定**：`SlotBindingSession.RemoveProduct`（逐件移除误扫产品，**任何状态
+    含在制都允许**；清 `ResumePriorMinutes` 该 SN 键、重算 `CureBasis`
+    〔剩续接=Resume / 剩其他=Fresh〕、移除最后一件事删整条记录；等待该库位时
+    删空则回等库位码）与 `ClearSlot`（**在制库位禁止整盘清空** →
+    `SlotUnbindResult.BlockedOccupied`——用 `slotOccupiedProvider`〔含 WaitingGate〕
+    兜底，在制只能用 RemoveProduct 逐件纠正）；新增 `SlotUnbindResult` 枚举与
+    `IsSlotOccupiedByMachine` 查询；均落盘 `Persist` + `Changed` + 解绑日志。
+  - **待放回履历**：`SlotProductTraceStore.DismissTakeOut(sn)`——把该 SN 的中途取出
+    历史行盖 `takeout_dismissed=1`（**不删历史行**，追溯报表仍能查到）并从内存台账
+    移除；`LoadTakeOutIndex` 过滤 `COALESCE(t.takeout_dismissed,0)=0`，重启不再入账；
+    `EnsureSchema` 老库缺列自动 `ALTER TABLE` 补列（缺省 0）；解除后该 SN 按全新件
+    处理（可回原库位、不弹口径窗），以后重新上料再被中途取出会重新入账（新记录
+    dismissed 缺省 0）。
+  - **界面**：新增 `SlotBindingWindow`（`ChromeDialogWindow` 骨架，1200×800@125%DPI
+    内 960×640）+ `SlotBindingViewModel`（程序①私有）——两个页签：
+    ① 库位绑定（每库位卡：库位码/空闲或在制·禁止整盘清空/上料确认/件数/清空按钮
+    〔在制置灰 Ability=CanClear〕/逐件 SN + 口径 + 移除）；② 待放回产品（DataGrid：
+    SN/原库位/取出前已固化/取出时刻 + 解除按钮）。所有操作先 Confirm 二次确认；
+    DismissTakeOut 的 DB 写走 `Task.Run` 后台线程后 `UiInvoke` 回 UI 刷新（铁律 2）；
+    页签按钮用 RadioButton + Command 切显隐（Theme Fresh 键板，Visibility 缺省值
+    全写在 Style Setter）；空态文案去重、底部操作结果提示 + 刷新/关闭。
+  - **接线**：`IDialogService.ShowSlotBinding(session, trace)` + 生产
+    `DialogService`（传 Confirm 与 LocalLogService 日志；FakeCureDialogService 桩同步）；
+    `MainViewModel.OpenSlotBindingCommand` → `Gate(OperatorRole.Admin,"库位绑定管理")`
+    → 开窗后兜底 `RefreshSlots/RefreshScanState`；`MainWindow.xaml` 设置 ▾ 下拉加
+    【库位绑定】（`Geo.Edit` 图标，admin/dev 可见）；`SettingsToolTip` 列表补
+    “库位绑定”。解绑只清运行期绑定/台账，不动状态机相位/计时/计划，不删追溯历史行。
+- **测试**：全量 **708/708**（+18 例）：`SlotBindingTests` 修改原库位拦截用例（需
+  originBusy=true）+ 新增原库位空闲放行/新一轮 WaitingGate 选 Fresh/RemoveProduct
+  逐件/在制逐件允许/重算口径/空闲清空/在制禁清/空库位清空回等库位码；
+  `SlotProductTraceStoreTests` +2（DismissTakeOut 出台账+重启不再入账+历史行保留+再取
+  重新入账；老库缺列迁移）；`SlotCuringMachineTests` +1（IsSlotCuringRunActive 相位
+  判据 WaitingGate/Curing/Done/Idle）；新增 `SlotBindingManageTests` 7 例（VM 装载、
+  页签、移除确认/取消、在制禁清→空闲清、解除待放回异步、口径窗文案、主窗管理员+
+  门禁与传参）。`dotnet build` 0 警告 0 错误。
+- **GUI 冒烟**：临时目录拷贝程序 + Simulate=1 + Mock 启动（不碰用户运行目录），
+  dev 登录 → 设置 ▾ → 库位绑定 打开「库位绑定管理」（XAML 解析/资源键/空态/待放回
+  计数渲染正常，截图目检通过；两页签与按钮交互由 VM 单测锁定）。
+- **文档**：固化程控 操作员/客户技术工艺/内部 3 份手册同步（放回三闸新口径 +
+  设置 ▾ → 库位绑定两页签/解绑口径 + 内部实现/库表列/门禁/测试基线 708；
+  操作员手册新增 §5.2「找管理员【库位绑定】解绑」、客户技术工艺手册新增
+  「放回件与人工解绑（现场异常处理）」小节与排障项、内部手册补工序链⑩改写/
+  ⑪新增/库位绑定管理窗/排障 FAQ 14）；整线网关内部手册交付自检测试基线同步
+  708；`md_to_pdf.py` 重转全部 6 份 PDF（固化程控 3 份 1.50~2.78 MB、整线网关
+  3 份 0.74~1.64 MB，均 >50KB），`check_docs.py --pdf` ALL PASS、
+  `check_config.py` 退出码 0；README/AGENTS 同步。
+
+## V0.0.124（2026-12-23，子模块升 V2.11.2：加固工具链通用化 + KxLiquidGlassBar 取消选中修复）
+
+- **需求/背景**：用户要求把 kaleidoscope 子模块更新到最新版本并做对应接入，随后执行混淆加固、重新产出可部署的发布包。
+- **子模块升级（`extern/kaleidoscope` V2.11.0 → V2.11.2，`c1bb602` → `f85102d`）**：
+  - V2.11.1 加固工具链通用化：新增 `Tools/obfuscate-host.ps1`（用 Obfuscar 的宿主统一混淆入口：
+    模板占位符替换 + 明文消失 / 契约名保留 / 禁止名断言）；`Tools/harden-release.ps1` 新增
+    `-SkipNative`（复用已自行构建 / 签名的 native，防重编改哈希）与 `-AllowRenamedPublicApi`
+    （全量改名宿主跳过 `LicenseGate` / `IsProductionAllowed` 正向断言）；`Tools/build-native.ps1`
+    的 stamp 改为「源指纹 + 产物 SHA256」两行（修复 Debug/Release 共用 `-OutDir` 时的增量误跳过）；
+    库内模板 `Tools/obfuscate.xml` 加 `UseUnicodeNames=true`（内部名改为不可读 Unicode，公开 API 保持 ASCII）。
+  - V2.11.2 修复：`KxLiquidGlassBar.OnIsActiveChanged` 在 `IsActive` 变 true/false 都通知，
+    全部取消选中时胶囊立即收起（宿主未使用该控件，无代码改动）；`Kaleidoscope.UI` 版本号
+    2.11.0 → 2.11.2；同步库 README / CHANGELOG / agent-index。
+- **宿主接入核对**：
+  - `tools/build.ps1` 调用的子模块接口（`build-native.ps1 -Configuration … -Force`、
+    `harden-release.ps1 -TargetDir/-Files/-KeyFile/-ForceNative`、`make-integrity.ps1 -Verify`）
+    在 V2.11.2 全部向后兼容，无需改脚本；宿主用 ConfuserEx 混淆三 DLL + 库 Release 自动混淆
+    `Kaleidoscope.dll`，`obfuscate-host.ps1`（Obfuscar 宿主入口）与本宿主无关、不接入。
+  - 新模板 `UseUnicodeNames=true` 下库混淆指纹断言（`LicenseGate` / `IsProductionAllowed` 保留、
+    `KxSecurityNative.dll` / `KxNative` 明文消失、无 `KX_DEV_LICENSE`）经本次 Release 构建全链复验通过。
+  - `AGENTS.md` / `README.md` 子模块版本口径与工具说明同步到 V2.11.2。
+- **验证（重打包复验）**：正式发布链 `tools\build.ps1 -Configuration Release -Pack` 9/9 步通过——
+  Release 构建 0 警告 0 错误 + 全量测试 690/690 + 库混淆断言 + ConfuserEx 宿主混淆
+  （anti tamper/constants/ctrl flow/anti ildasm 全开、4/4 明文消失）+ 混淆版启动冒烟 +
+  `harden-release.ps1` 加固与 `integrity.dat` 复核 + 打包自检；
+  - **混淆产物真实执行验证**：把发布包内混淆版 `CureStation.dll` / `CimGateway.dll` /
+    `CureLine.Core.dll` 替换进测试运行目录后跑全量用例 **690/690 通过**（业务逻辑未被混淆破坏；
+    测试目录置于仓库内使 8 条 RepoRoot 文件级契约用例正常寻址）。
+  - **部署形态验证**：发布包原样（未激活、Simulate=0）两程序均停在"软件激活"窗；
+    演示模式（Simulate=1）CureStation 首启停在"配置自愈"并自愈落盘 `config/pointtable.json`、
+    二次启动进入"固化程控"主窗，CimGateway 直达"CIM通信网关"主窗（生成 logs）。
+  - **完整性加固验证**：`make-integrity.ps1 -Verify` 对最终发布包 PASS（受保护清单含
+    `CureStation.dll`/`CureLine.Core.dll`/`Kaleidoscope.dll`/`KxSecurityNative.dll`），
+    篡改副本内 `CureLine.Core.dll` 1 字节后同一校验 FAIL；包内无 pdb / 私钥 / 授权状态 /
+    运行态 config.ini。
+  - **产物** `out\CureLine_V0.0.124_20261223\`（两程序各 34 文件 / 20.58 MB、20.38 MB，
+    本次重打包实测哈希）：
+    `Kaleidoscope.dll` `1BA5C19A2B1E8DFD…`（库混淆版，两程序一致）、
+    `CureLine.Core.dll` `866702443BD1BE18…`（宿主混淆版，两程序一致）、
+    CureStation：`CureStation.dll` `C00A8DB78F0224DB…`、`KxSecurityNative.dll`（guard）
+    `41B4EC7C229534DB…`、`integrity.dat` `5F2123703C4365D5…`；
+    CimGateway：`CimGateway.dll` `2F3120ADE7749958…`、`KxSecurityNative.dll`（guard）
+    `5AD4BC7C7A58228A…`、`integrity.dat` `80EC3A69489A1EF3…`。
+
+- **培训文档 6 份同步 V0.0.124（2026-12-23）**：按当前代码逐节重写/修订两程序
+  操作员 / 客户技术工艺 / 内部三套手册，并重转 `docs/pdf/` 6 份 PDF：
+  - **程序① 固化程控 3 份**：补扫码三段式 + 放回三闸 + 追溯秒口径 + 过账内置桩/配置窗
+    + 光栅四项随策略 + 门禁/空闲登出 + 排障 13 条，内部手册同步 690 用例与程序②
+    6 线体 / `mes_posting.json`；18 张 `cs-*` 白名单配图全覆盖。
+  - **程序② 整线网关 3 份**：操作员手册与客户技术工艺手册整篇重写（无边框双主题主窗、
+    顶栏 V0.0.39「设置 ▾」菜单与门禁、6 线体 3×2 卡片 + 固化架灰卡只读、单机视图
+    8 列接口明细 + 触发流、三列日志窗、33 行调试窗与 6 接口字段/报文形状、登录
+    admin/dev 两档与独立改密窗、非模态报警窗、FAQ）；客户向两份**不出现** dev 专属
+    词（网关设置/网关配置/GatewayConfig/开发者面板）与专属图；内部手册重写覆盖部署
+    与授权门禁（`KxSecurityNative.dll` / `integrity.dat` / CheckFeature 1~6 / 防回拨 /
+    Simulate 旁路提醒）、网关配置窗（dev 专属、保存即热重建连接）、Modbus 三语义、
+    六接口/参数记忆/回写口径、V0.0.115 整线过账映射窗（三层模型、校验、预置 6 线体、
+    引擎组包与 7 取值来源、保存即重载）、排障与交付自检（690 用例）；7 张 `gw-*` 配图
+    全部引用（含新增 `gw-posting.png`）。
+  - **工具链**：`tools/DocShot/check_config.py` 的 `IMG_WHITE` 程序②段末尾追加
+    `gw-posting.png`（共 25 张，前 18 张切片不变），内部手册 `REQUIRED_IMGS` 自动覆盖
+    全部 7 张；`md_to_pdf.py` 重转 6 份 PDF（740KB~2.74MB）；`check_docs.py --pdf`
+    输出 `ALL PASS`、`check_config.py` 退出码 0；README / AGENTS 同步文档导航与白名单
+    口径。
+  - **文档去版本化 + 客户手册补初始密码（2026-12-23）**：6 份手册全部删去文首
+    “适用版本”行、文末“手册版本随 CHANGELOG 同步”行与正文 `V0.0.xx` 版本标注，
+    版本演进列表整段删除并改写为现状陈述（技术口径/操作步骤/截图引用/分节标记不变）；
+    两份《客户技术工艺手册》补登录账号 `admin` 初始密码 `123456` 及首次登录后
+    改密提示（程序①登录窗【修改密码】、程序②「设置 ▾ → 修改密码」，新密码至少
+    6 位且不能与旧密码相同）；`check_docs.py --pdf` 全 PASS。
+
 ## V0.0.123（2026-12-23，子模块升 V2.11.0：Release 加固链沉淀进库 + 业务点功能授权校验）
 
 - **需求/背景**：此前防调试 / `integrity.dat` 校验链与 native 常量加固只在个别宿主各自实现，

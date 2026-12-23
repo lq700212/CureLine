@@ -37,7 +37,8 @@ DOC_TITLES = {
 # ---- 截图白名单（docs/images 实际落盘；V0.0.77 增 cs-scanner；
 #      V0.0.98 增报警确认两帧 + 追溯报表；V0.0.99 增扫码拦截 + 放回口径两帧）----
 # 程序① 18 张（cs-*，主窗三帧 idle/flow/dark + 工单两视角 operator/admin，
-#   cs-main/ -light/ -pwd/ workorder 旧名已随重拍一并删除）+ 程序② 6 张（gw-*）；
+#   cs-main/ -light/ -pwd/ workorder 旧名已随重拍一并删除）+ 程序② 7 张（gw-*，
+#   V0.0.115 起增过账映射窗 gw-posting.png）；
 # 顺序约定：前 18 张属程序①，其后属程序②（check_docs.py 内部版"全量"断言
 # 按此切片，改动须同步）。
 IMG_WHITE = [
@@ -48,7 +49,7 @@ IMG_WHITE = [
     "cs-alarm-confirm.png", "cs-alarm-scanout.png", "cs-trace-report.png",
     "cs-scan-notice.png", "cs-slot-reload.png",
     "gw-main.png", "gw-login.png", "gw-log.png",
-    "gw-debug.png", "gw-changepwd.png", "gw-config.png",
+    "gw-debug.png", "gw-changepwd.png", "gw-config.png", "gw-posting.png",
 ]
 
 # dev（最高权限）专属窗截图——客户向文档严禁出现。

@@ -1,0 +1,287 @@
+<ui:ChromeDialogWindow x:Class="CureStation.SlotBindingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:CureStation.ViewModels"
+        xmlns:ui="clr-namespace:Kaleidoscope.UI.Views;assembly=Kaleidoscope.UI"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:SlotBindingViewModel, IsDesignTimeCreatable=False}"
+        Title="库位绑定管理" Width="960" Height="640"
+        WindowStartupLocation="CenterOwner"
+        Foreground="{DynamicResource Brush.Fresh.FgMid}"
+        Icon="Assets/app.ico" FontSize="12">
+    <!--
+      ★★库位绑定管理窗（V0.0.125，管理员+，模态）：
+      现场扫码误绑 / 测试 / 异常的"解绑"出口，分两类（不做万能删绑）：
+        ① 库位绑定页签：每个库位一张卡（库位码 / 空闲或在制 / 上料确认 / 件数 / 清空本库位），
+           卡内逐件列 SN + 口径 +【移除】；在制库位只许逐件移除，清空钮置灰（Core 再兜底拦）；
+        ② 待放回产品页签：待放回台账（SN / 原库位 / 取出前已固化 / 取出时刻）+【解除】。
+      两页签都是只清运行期绑定/台账：不动状态机相位/计时/计划，不删追溯历史行；
+      顶部提示条一行说明口径；底栏=操作结果提示 + 【刷新】【关闭】。
+      配色走 Brush.Fresh.* / Brush.State* 主题键（双主题同名异值），控件样式用库
+      Fresh*（浅底窗一律 FreshButton/FreshDangerButton，不用 GhostButton——深度键板）。
+      Visibility 缺省值全部写进 Style Setter（不写标签本地值，防触发器死区）。
+    -->
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶：口径提示 + 页签 -->
+        <StackPanel Grid.Row="0">
+            <Border Style="{StaticResource FreshHintBorder}" Padding="8,4" Margin="0,0,0,8"
+                    ToolTip="解绑只清运行期扫码绑定（config/slotbindings.json）或待放回台账（追溯库标记）；状态机相位/计时/计划不变，slot_product_trace 历史行不删仍可在追溯报表查到。">
+                <TextBlock Text="解绑只解除扫码绑定，不改固化计时与计划；历史追溯记录保留。在制库位只能逐件移除误扫产品，不能整盘清空。"
+                           TextWrapping="Wrap" Foreground="{DynamicResource Brush.Fresh.FgStrong}"/>
+            </Border>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <RadioButton GroupName="SlotManageTab" Content="库位绑定" IsChecked="True"
+                             Style="{StaticResource FreshRadio}"
+                             Command="{Binding ShowBindingsCommand}" Margin="0,0,16,0"/>
+                <RadioButton GroupName="SlotManageTab" Content="待放回产品"
+                             Style="{StaticResource FreshRadio}"
+                             Command="{Binding ShowTakeOutCommand}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- 中：两个页签叠放互斥显隐 -->
+        <Grid Grid.Row="1">
+            <!-- ===== 页签一：库位绑定 ===== -->
+            <Grid>
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowBindings, FallbackValue=True}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}"
+                           Text="{Binding BindingSummaryText, FallbackValue=当前没有库位绑定}" Margin="0,0,0,6"/>
+                <Grid Grid.Row="1">
+                    <!-- 空态 -->
+                    <TextBlock Text="扫码绑定产品后，可在这里逐件移除或清空库位绑定"
+                               HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource Brush.Fresh.FgDim}"/>
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasBindings, FallbackValue=False}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <!-- 库位卡片列表 -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Style>
+                            <Style TargetType="ScrollViewer">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasBindings, FallbackValue=False}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ScrollViewer.Style>
+                        <ItemsControl ItemsSource="{Binding Bindings, FallbackValue={x:Null}}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource FreshCardBorder}" Padding="10,8" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <!-- 卡片头：库位码 / 状态 / 上料 / 件数 / 清空 -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" FontSize="15" FontWeight="Bold"
+                                                           Foreground="{DynamicResource Brush.Fresh.FgStrong}"
+                                                           VerticalAlignment="Center"
+                                                           Text="{Binding LocationCode, FallbackValue=A01}"/>
+                                                <!-- 状态胶囊：在制黄底白字 / 空闲提示底灰字 -->
+                                                <Border Grid.Column="1" Margin="8,0,0,0" CornerRadius="9" Padding="7,2"
+                                                        VerticalAlignment="Center">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="{DynamicResource Brush.Fresh.HintBg}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsOccupied, FallbackValue=False}" Value="True">
+                                                                    <Setter Property="Background" Value="{DynamicResource Brush.StateYellow}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <TextBlock FontSize="10.5" FontWeight="SemiBold"
+                                                               Text="{Binding StateText, FallbackValue=空闲}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Fresh.FgMid}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsOccupied, FallbackValue=False}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Brush.FgOnAccent}"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Border>
+                                                <TextBlock Grid.Column="3" Margin="0,0,12,0" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource Brush.Fresh.FgMid}"
+                                                           Text="{Binding LoadText, FallbackValue=上料未确认}"/>
+                                                <TextBlock Grid.Column="4" Margin="0,0,12,0" VerticalAlignment="Center"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Brush.Fresh.FgStrong}"
+                                                           Text="{Binding CountText, FallbackValue=0 件}"/>
+                                                <Button Grid.Column="5" Style="{StaticResource FreshDangerButton}"
+                                                        Content="清空本库位" Height="28" Padding="10,2"
+                                                        IsEnabled="{Binding CanClear, FallbackValue=True}"
+                                                        ToolTip="{Binding ClearTip, FallbackValue=清空该库位本轮全部产品绑定}"
+                                                        Command="{Binding DataContext.ClearSlotCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"/>
+                                            </Grid>
+                                            <!-- 产品清单：每件一行 SN + 口径 + 移除 -->
+                                            <ItemsControl ItemsSource="{Binding Products, FallbackValue={x:Null}}" Margin="0,2,0,0">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="0,6,0,0">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" VerticalAlignment="Center"
+                                                                       FontFamily="Consolas" FontSize="12.5"
+                                                                       Foreground="{DynamicResource Brush.Fresh.FgStrong}"
+                                                                       Text="{Binding Sn, FallbackValue=SN}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding Sn, FallbackValue=SN}"/>
+                                                            <TextBlock Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center"
+                                                                       Foreground="{DynamicResource Brush.Fresh.FgDim}"
+                                                                       Text="{Binding BasisText, FallbackValue=全新件}"/>
+                                                            <Button Grid.Column="2" Style="{StaticResource FreshDangerButton}"
+                                                                    Content="移除" Height="26" Padding="10,2" MinWidth="56"
+                                                                    ToolTip="只解除这件产品的扫码绑定（不改固化计时；在制库位也允许逐件移除）"
+                                                                    Command="{Binding DataContext.RemoveProductCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+
+            <!-- ===== 页签二：待放回产品 ===== -->
+            <Grid>
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowTakeOut, FallbackValue=False}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}"
+                           Text="{Binding TakeOutSummaryText, FallbackValue=当前没有待放回产品}" Margin="0,0,0,6"/>
+                <Grid Grid.Row="1">
+                    <!-- 空态 -->
+                    <TextBlock Text="光栅报警确认取出并补扫后，会登记在这里，可在此解除"
+                               HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource Brush.Fresh.FgDim}"/>
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasTakeOut, FallbackValue=False}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Border>
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource FreshCardBorder}">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasTakeOut, FallbackValue=False}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <DataGrid ItemsSource="{Binding TakeOutItems, FallbackValue={x:Null}}"
+                                  CanUserSortColumns="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="产品 SN" Binding="{Binding ProductSn}" Width="*"/>
+                                <DataGridTextColumn Header="原库位" Binding="{Binding LocationCode}" Width="90"/>
+                                <DataGridTextColumn Header="取出前已固化" Binding="{Binding CuredText}" Width="130"/>
+                                <DataGridTextColumn Header="取出时刻" Binding="{Binding AtText}" Width="170"/>
+                                <DataGridTemplateColumn Header="操作" Width="110">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource FreshButton}" Content="解除"
+                                                    Height="24" Padding="10,0"
+                                                    ToolTip="解除该产品的待放回履历（按全新件重新上料；历史追溯保留）"
+                                                    Command="{Binding DataContext.DismissTakeOutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+                </Grid>
+                <TextBlock Grid.Row="2" Margin="0,8,0,0" FontSize="11" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Brush.Fresh.FgDim}"
+                           Text="解除后该产品按全新件重新上料（可放回原库位、不再弹续接口径）；只清待放回台账，历史追溯记录保留。"/>
+            </Grid>
+        </Grid>
+
+        <!-- 底：操作结果提示 + 刷新 / 关闭 -->
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Brush.Fresh.FgStrong}" Margin="0,0,12,0"
+                       Text="{Binding StatusText, FallbackValue=''}"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Style="{StaticResource FreshButton}" Content="刷新"
+                        Command="{Binding RefreshCommand}" Width="90" Height="32" Margin="0,0,8,0"
+                        ToolTip="重新读取当前绑定与待放回台账"/>
+                <Button Style="{StaticResource FreshButton}" Content="关闭"
+                        Click="OnCloseClick" Width="90" Height="32"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</ui:ChromeDialogWindow>

@@ -140,6 +140,18 @@ public class FakeCureDialogService : CureStation.ViewModels.IDialogService
         ScanNotices.Add((title, message, detail));
     }
 
+    public void ShowSlotBinding(CureLine.Core.Curing.SlotBindingSession session,
+        CureLine.Core.Data.SlotProductTraceStore trace)
+    {
+        Calls.Add("ShowSlotBinding");
+        SlotBindingSession = session;
+        SlotBindingTraceStore = trace;
+    }
+
+    /// <summary>ShowSlotBinding 收到的会话/追溯库（断言主窗把 owner 实例传对了）。</summary>
+    public CureLine.Core.Curing.SlotBindingSession? SlotBindingSession { get; private set; }
+    public CureLine.Core.Data.SlotProductTraceStore? SlotBindingTraceStore { get; private set; }
+
     /// <summary>
     /// 放回口径确认窗的桩：返回 ReloadChoiceResult（缺省 Cancel=不放这个产品）。
     /// </summary>

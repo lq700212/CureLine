@@ -16,16 +16,33 @@
 //   **二次扫同一个库位码**。现场节奏由操作员自己掌握，不引入"扫到一半被
 //   超时打断"的新坑；确实要放弃时点【取消】。
 //
-// 放回再加工产品（V0.0.99，续接固化）：
+// 放回再加工产品（V0.0.99，续接固化；V0.0.125 收窄原库位禁回）：
 //   中途取出的产品再加工完放回来时，本类负责三件事：
-//     ① **禁止放回原库位**——原库位（取出的那一格）的固化口径已按"整盘统一"
-//        计时，把续接件塞回去会与同库位其他产品的固化时间对不上；
-//     ② 放到**新库位**、且该库位本轮还没有别的产品时，弹窗问操作员：接着
-//        之前固化的时长继续固化（累计达标：之前已固化 8h + 计划 24h → 本盘
+//     ① **原库位本轮未结束才禁止放回原库位**——判据=状态机
+//        `originSlotBusyProvider`（宿主注入 IsSlotCuringRunActive：Curing/Done/
+//        Terminated=同一盘已开计时且托盘未离开）。同一盘还在固化时把中途取出的
+//        产品塞回原库位会与同盘其他产品的固化时长对不上 → 拦截；
+//        原库位已离架空闲、或新一轮托盘刚放上（WaitingGate，未开计时）→ 同一
+//        产品允许放回同一格位，按"放到新库位"走下面的口径确认（弹窗文案据
+//        `SlotReloadPrompt.IsOriginLocation` 改口）。
+//        【为什么改】旧口径对原库位"终身禁回"：只要产品在待放回台账里（报警确认
+//        取出补扫后登记），放回原库位永远在①被拦、走不到 AddBound；而台账只在
+//        AddBound 成功后才清——放回原库位永远到不了 AddBound，形成死锁（现场
+//        "拿出后怎么也无法重复放入该库位"的根因，V0.0.125 用户现场实测）。
+//     ② 放到库位（含原库位新一轮）、且该库位本轮还没有定档口径时，弹窗问操作员：
+//        接着之前固化的时长继续固化（累计达标：之前已固化 8h + 计划 24h → 本盘
 //        只需再固化 16h 即放行，累计 = 计划），还是完全重新开始固化；
 //     ③ **禁止混装**：同一库位本轮的固化口径（全新 / 续接）由第一个产品
 //        定档，后来者口径不同直接拦截——口径不同 = 同库位产品的固化时长
 //        不统一，违反现场红线。
+//
+// 人工解绑（V0.0.125，管理员+ 绑定管理窗调用）：
+//   · RemoveProduct：从某库位绑定清单移除一件产品（误扫纠正；在制库位也允许），
+//     只清运行期绑定/续接前段字典，剩余产品重算库位口径；
+//   · ClearSlot：整盘清空某库位本轮绑定——**在制库位禁止**（只能逐件移除），
+//     空闲库位可清空并落盘；
+//   两者都不动状态机相位/计时/计划，不删追溯库历史行（历史事实不可抹），
+//   每次操作落一行日志（由宿主 log 注入）并经 Changed 通知刷新。
 //
 // 外部依赖由宿主注入（Core 不碰 UI / DB）：
 //   · takeOutLookup：查该产品有没有"中途取出"履历（含原库位与累计已固化分钟）；
@@ -52,6 +69,25 @@ public enum SlotBindingPhase
 
     /// <summary>已扫库位：等待扫产品条码（可扫多个），再扫同库位码=上料结束。</summary>
     WaitingProduct,
+}
+
+/// <summary>
+/// 人工解绑结果（管理员+ 绑定管理窗用；Core 判定，宿主只按结果给提示）。
+/// </summary>
+public enum SlotUnbindResult
+{
+    /// <summary>该库位/该产品不在绑定簿里（已被托盘离开清掉或重复操作）。</summary>
+    NotFound,
+
+    /// <summary>已解除并落盘（只清运行期绑定，不动状态机，不删追溯历史）。</summary>
+    Removed,
+
+    /// <summary>
+    /// 在制库位禁止整盘清空（托盘在架且已进入固化流程：等门控/计时中/待取件/已终止）——
+    /// 整盘清空会让后续扫码把同盘当新一轮重新绑定，绕过"同库位固化时间统一"红线；
+    /// 在制库位只允许逐件移除误扫产品（RemoveProduct）。
+    /// </summary>
+    BlockedOccupied,
 }
 
 /// <summary>一次扫码的处理结果类别（日志/提示语分档，测试断言依据）。</summary>
@@ -81,7 +117,10 @@ public enum ScanOutcomeKind
     /// <summary>再次扫到同一个库位码——上料结束（二次确认）。</summary>
     LoadConfirmed,
 
-    /// <summary>该产品是中途从**本库位**取出的——禁止放回原库位（须换新库位）。</summary>
+    /// <summary>
+    /// 该产品是中途从**本库位**取出的、且原库位本轮固化尚未结束（Curing/Done/Terminated）
+    /// ——禁止放回原库位（须换其他空库位；等原库位离架空闲后可放回）。
+    /// </summary>
     ReturnToOriginBlocked,
 
     /// <summary>该库位本轮已定档一种固化口径，本产品口径与之冲突（混装）——拦截。</summary>
@@ -139,9 +178,17 @@ public sealed class SlotBindingSession
     /// <summary>
     /// 查该库位是否"托盘在架且已进入固化流程"（宿主注入=读状态机；null=恒否）。
     /// 干什么用：往这样的库位再添新产品 → 同库位产品的固化起点不同、时间
-    /// 不统一 → 拦截。
+    /// 不统一 → 拦截；清空整盘绑定同样不许（见 ClearSlot）。
     /// </summary>
     private readonly Func<int, int, bool>? _slotOccupiedProvider;
+
+    /// <summary>
+    /// 查该库位本轮固化是否"已开计时且托盘未离开"（Curing/Done/Terminated；
+    /// 宿主注入=状态机 IsSlotCuringRunActive；null=恒否=Core 独立/测试缺省）。
+    /// 干什么用：放回件"原库位禁回"的判据——只有同一盘还没结束才拦；原库位
+    /// 空闲或 WaitingGate（新一轮托盘已放上）时允许放回并走口径确认。
+    /// </summary>
+    private readonly Func<int, int, bool>? _originSlotBusyProvider;
 
     /// <summary>本次会话变化通知（阶段切换/绑定增删后；UI 线程）。</summary>
     public event Action? Changed;
@@ -201,6 +248,11 @@ public sealed class SlotBindingSession
     /// <param name="slotOccupiedProvider">
     /// 查库位是否托盘在架且已进入固化流程（缺省 null=恒否）。
     /// </param>
+    /// <param name="originSlotBusyProvider">
+    /// 查原库位本轮固化是否已开计时且托盘未离开（缺省 null=恒否——Core 独立/
+    /// 测试缺省下允许放回原库位并走口径确认；现场由宿主注入状态机
+    /// IsSlotCuringRunActive，只在同一盘未结束时拦原库位）。
+    /// </param>
     public SlotBindingSession(
         SlotBindingBook? book = null,
         Func<DateTimeOffset>? clock = null,
@@ -208,7 +260,8 @@ public sealed class SlotBindingSession
         Action<string>? log = null,
         Func<string, SlotTakeOutInfo?>? takeOutLookup = null,
         Func<SlotReloadPrompt, SlotReloadChoice>? resumeDecider = null,
-        Func<int, int, bool>? slotOccupiedProvider = null)
+        Func<int, int, bool>? slotOccupiedProvider = null,
+        Func<int, int, bool>? originSlotBusyProvider = null)
     {
         _clock = clock ?? (() => DateTimeOffset.Now);
         _persist = persist ?? SlotBindingStore.Save;
@@ -216,6 +269,7 @@ public sealed class SlotBindingSession
         _takeOutLookup = takeOutLookup;
         _resumeDecider = resumeDecider;
         _slotOccupiedProvider = slotOccupiedProvider;
+        _originSlotBusyProvider = originSlotBusyProvider;
 
         foreach (var record in book?.Bindings ?? [])
         {
@@ -393,6 +447,110 @@ public sealed class SlotBindingSession
         return true;
     }
 
+    /// <summary>
+    /// 该库位当前是否被状态机占用（托盘在架且已进入固化流程：WaitingGate/Curing/
+    /// Done/Terminated）——绑定管理窗显示"在制"与禁用"清空整盘"的依据；
+    /// 清空/在制兜底判定仍在 ClearSlot 内（UI 置灰之外的第二道防线）。
+    /// </summary>
+    public bool IsSlotOccupiedByMachine(int rack, int level) =>
+        _slotOccupiedProvider?.Invoke(rack, level) == true;
+
+    /// <summary>
+    /// 【人工解绑·产品级】从某库位绑定清单移除一件产品（管理员+ 绑定管理窗用；
+    /// 误扫纠正/现场解绑）。
+    ///
+    /// 干什么：只清运行期绑定（内存 + config/slotbindings.json），不动状态机
+    /// 相位/计时/计划，不删追溯库历史行；在制库位也允许逐件移除误扫件（工艺
+    /// 红线针对"整盘清空"与"往在制库位加料"，逐件撤销误绑不改变计时）。
+    /// 处理细节：
+    ///   · 清掉该产品在 ResumePriorMinutes 里的前段时长键；
+    ///   · 重算库位本轮口径——剩余续接件还在则 Resume，否则（还有全新件）Fresh
+    ///     （因为续接件与全新件不能混装，原 Fresh/Resume 由首个产品定档）；
+    ///   · 移除后清单空了 → 删整条记录（库位回到未绑定）；
+    ///   · 若会话正在等该库位扫产品码且记录被删空 → 回"请扫库位码"（ResetPending）。
+    /// 返回 Removed=已解除；NotFound=库位/产品不在绑定簿里。
+    /// </summary>
+    public SlotUnbindResult RemoveProduct(int rack, int level, string? productSn)
+    {
+        string sn = (productSn ?? "").Trim();
+        if (sn.Length == 0)
+            return SlotUnbindResult.NotFound;
+        bool removedAll = false;
+        lock (_gate)
+        {
+            if (!_map.TryGetValue((rack, level), out var record) ||
+                !record.ProductCodes.Remove(sn))
+                return SlotUnbindResult.NotFound;
+            record.ResumePriorMinutes?.Remove(sn);
+            record.CureBasis = RecomputeBasis(record);
+            record.UpdatedAt = _clock();
+            if (record.ProductCodes.Count == 0)
+            {
+                _map.Remove((rack, level));
+                removedAll = true;
+            }
+        }
+        if (removedAll && Phase == SlotBindingPhase.WaitingProduct &&
+            PendingRack == rack && PendingLevel == level)
+            ResetPending();
+        Persist();
+        string location = SlotLocationCode.EncodeInRack(rack, level);
+        _log?.Invoke($"解绑：库位 {location} 移除产品 {sn}（只解除扫码绑定，不改固化计时与计划）");
+        Changed?.Invoke();
+        return SlotUnbindResult.Removed;
+    }
+
+    /// <summary>
+    /// 【人工解绑·整盘】清空某库位本轮全部绑定（管理员+ 绑定管理窗用）。
+    ///
+    /// 红线：在制库位（托盘在架且已进入固化流程，IsSlotOccupiedByMachine=true）
+    /// **禁止整盘清空**——整盘清空会让后续扫码把同一盘货当新一轮重新绑定，绕过
+    /// "同一库位固化时间统一"的工艺红线；在制库位只能用 RemoveProduct 逐件移除
+    /// 误扫产品。空闲库位（已离架/空位）可清空并落盘。
+    /// 只清运行期绑定，不动状态机，不删追溯库历史行。
+    /// </summary>
+    public SlotUnbindResult ClearSlot(int rack, int level)
+    {
+        string location = SlotLocationCode.EncodeInRack(rack, level);
+        bool hasRecord;
+        lock (_gate)
+            hasRecord = _map.ContainsKey((rack, level));
+        if (!hasRecord)
+            return SlotUnbindResult.NotFound;
+
+        if (IsSlotOccupiedByMachine(rack, level))
+        {
+            _log?.Invoke($"解绑：库位 {location} 正在固化流程中，禁止整盘清空（只能逐件移除误扫产品）");
+            return SlotUnbindResult.BlockedOccupied;
+        }
+
+        bool pendingSame;
+        lock (_gate)
+        {
+            if (!_map.Remove((rack, level)))
+                return SlotUnbindResult.NotFound;
+            pendingSame = Phase == SlotBindingPhase.WaitingProduct &&
+                          PendingRack == rack && PendingLevel == level;
+        }
+        if (pendingSame)
+            ResetPending();
+        Persist();
+        _log?.Invoke($"解绑：库位 {location} 整盘绑定已清空（只解除扫码绑定，不改固化计时与计划）");
+        Changed?.Invoke();
+        return SlotUnbindResult.Removed;
+    }
+
+    /// <summary>
+    /// 按剩余产品重算库位本轮固化口径（RemoveProduct 调，锁内用）：
+    /// 续接字典还有键=Resume；否则还有产品=Fresh；空库位=Unset。
+    /// </summary>
+    private static SlotCureBasis RecomputeBasis(SlotBindingRecord record)
+    {
+        if (record.ResumePriorMinutes is { Count: > 0 })
+            return SlotCureBasis.Resume;
+        return record.ProductCodes.Count > 0 ? SlotCureBasis.Fresh : SlotCureBasis.Unset;
+    }
+
     // ---------------- 内部 ----------------
 
     /// <summary>
@@ -446,10 +604,11 @@ public sealed class SlotBindingSession
     /// <summary>
     /// 绑定产品码（**追加**进该库位产品清单，一个库位可放多个产品）→ 落盘。
     ///
-    /// 放回件（V0.0.99）三道闸：
-    ///   ① 取出的原库位 == 当前库位 → 拦截（不许放回原库位）；
-    ///   ② 取出的原库位 != 当前库位、且该库位本轮还没有别的产品 → 问操作员
-    ///      口径（续接 / 全新重开）；
+    /// 放回件（V0.0.99，V0.0.125 收窄原库位禁回适用范围）三道闸：
+    ///   ① 取出的原库位 == 当前库位 **且原库位本轮固化尚未结束**（originSlotBusyProvider
+    ///      true=已开计时且托盘未离开）→ 拦截；原库位已空闲离架/新一轮 WaitingGate
+    ///      时放行，按"放到新库位"走②（弹窗文案据 IsOriginLocation 改口）；
+    ///   ② 有取出履历、且该库位本轮还没有定档续接 → 问操作员口径（续接 / 全新重开）；
     ///   ③ 口径与库位本轮已定档的不一致 → 拦截（禁混装）。
     /// </summary>
     private ScanOutcome BindProduct(string productCode)
@@ -483,12 +642,18 @@ public sealed class SlotBindingSession
 
         var takeOut = _takeOutLookup?.Invoke(productCode);
 
-        // ---- ① 放回原库位 → 拦截 ----
-        if (takeOut != null && takeOut.Rack == rack && takeOut.Level == level)
+        // ---- ① 原库位本轮还没结束（同一盘已开计时且托盘未离开）→ 拦截 ----
+        // 判据刻意用 originSlotBusyProvider（Curing/Done/Terminated）而不是
+        // slotOccupiedProvider（含 WaitingGate）：正常放回时托盘已先放到原库位上，
+        // 状态机处 WaitingGate；用占用判据会把新一轮错判成同一盘未结束而永远拦回。
+        // 原库位空闲/新一轮 → 放行进入②，按口径确认弹窗绑定；绑定成功后追溯库
+        // AddBound 会清掉该 SN 的待放回台账（原"终身禁回"在此处造成死锁，已修）。
+        if (takeOut != null && takeOut.Rack == rack && takeOut.Level == level
+            && _originSlotBusyProvider?.Invoke(rack, level) == true)
         {
-            _log?.Invoke($"扫码：产品 {productCode} 是从本库位中途取出的，禁止放回原库位");
+            _log?.Invoke($"扫码：产品 {productCode} 是从本库位中途取出的，原库位本轮固化尚未结束，禁止放回原库位");
             return new ScanOutcome(ScanOutcomeKind.ReturnToOriginBlocked,
-                $"{productCode} 是从本库位中途取出的，不能放回本库位，请放到其他库位",
+                $"{productCode} 是从本库位中途取出的，原库位本轮固化尚未结束，不能放回本库位，请放到其他空库位",
                 rack, level, productCode);
         }
 

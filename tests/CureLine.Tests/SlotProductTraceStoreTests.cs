@@ -51,6 +51,18 @@ public class SlotProductTraceStoreTests : IDisposable
 
     // ---------- 续接固化（V0.0.99：前段时长 + 本轮 = 累计） ----------
 
+    [Fact(DisplayName = "追溯库：未调 EnsureSchema 时首次 DB 操作自动补建表/视图（V0.0.126）")]
+    public void Store_LazySchema_AutoCreatesOnFirstUse()
+    {
+        var db = new SqliteHelper(Path.Combine(_tmp, "lazy.db3"));
+        var store = new SlotProductTraceStore(db);   // 刻意不调 EnsureSchema（启动后台建表路径）
+
+        long id = store.AddBound(1, 1, "SN-LAZY", At());
+        _ = id;
+        Assert.Single(store.Query(new SlotTraceFilter(), 0, 10));
+        Assert.Equal(0, store.LoadTakeOutIndex());
+    }
+
     [Fact(DisplayName = "追溯库：续接件的累计固化时长=前段+本轮（达标口径）")]
     public void Store_ResumeProduct_AccumulatesPriorMinutes()
     {
@@ -131,6 +143,69 @@ public class SlotProductTraceStoreTests : IDisposable
         Assert.Equal(2, n);
         Assert.Equal(480, reopened.TryGetTakeOut("SN-R")!.CuredMinutes);
         Assert.Equal(60, reopened.TryGetTakeOut("SN-N")!.CuredMinutes);
+    }
+
+    [Fact(DisplayName = "追溯库：人工解除待放回=出台账+重启不再入账+历史行保留")]
+    public void Store_DismissTakeOut_RemovesLedgerButKeepsHistory()
+    {
+        var store = MakeStore();
+        store.AddBound(2, 1, "SN-R", At());
+        store.MarkCuringStarted(2, 1, At(8, 1), 1440);
+        store.MarkTakenOut(2, 1, "SN-R", At(8, 2), 480 * 60);
+        Assert.NotNull(store.TryGetTakeOut("SN-R"));
+
+        // 管理员解除待放回：内存台账移除 + 库内盖 takeout_dismissed=1
+        Assert.True(store.DismissTakeOut("SN-R"));
+        Assert.Null(store.TryGetTakeOut("SN-R"));
+        Assert.Empty(store.GetTakeOutLedger());
+        Assert.False(store.DismissTakeOut("SN-R"));         // 重复解除：无记录 → false
+
+        // 历史追溯行原样保留（不删事实），报表仍能查到"中途取出"
+        var row = Assert.Single(store.Query(new SlotTraceFilter(), 0, 10));
+        Assert.Equal(SlotTraceEndReason.TakenOut, row.EndReason);
+        Assert.Equal(480, row.CuredMinutes);
+
+        // 模拟重启：不再把它装回待放回台账
+        var reopened = new SlotProductTraceStore(new SqliteHelper(Path.Combine(_tmp, "trace.db3")));
+        Assert.Equal(0, reopened.LoadTakeOutIndex());
+        Assert.Null(reopened.TryGetTakeOut("SN-R"));
+
+        // 解除后重新上料再被中途取出 → 新记录未解除，会重新入账（生命周期不受影响）
+        reopened.AddBound(3, 1, "SN-R", At(9, 0));
+        reopened.MarkTakenOut(3, 1, "SN-R", At(9, 5), 60 * 60);
+        Assert.NotNull(reopened.TryGetTakeOut("SN-R"));
+        var reopened2 = new SlotProductTraceStore(new SqliteHelper(Path.Combine(_tmp, "trace.db3")));
+        Assert.Equal(1, reopened2.LoadTakeOutIndex());
+        Assert.Equal(3, reopened2.TryGetTakeOut("SN-R")!.Rack);
+    }
+
+    [Fact(DisplayName = "追溯库：老库升级自动补 takeout_dismissed 列（可正常解除）")]
+    public void Store_LegacySchema_AddsTakeoutDismissedColumn()
+    {
+        // 模拟 V0.0.117~V0.0.124 老库：有 cured_seconds、缺 takeout_dismissed
+        var db = new SqliteHelper(Path.Combine(_tmp, "legacy_dismiss.db3"));
+        db.EnsureDatabase();
+        db.ExecuteNonQuery(
+            "CREATE TABLE slot_product_trace (" +
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, rack INTEGER NOT NULL, level INTEGER NOT NULL, " +
+            "location_code TEXT NOT NULL, product_sn TEXT NOT NULL, bound_at TEXT NOT NULL, " +
+            "load_confirmed_at TEXT, curing_started_at TEXT, planned_minutes INTEGER NOT NULL DEFAULT 0, " +
+            "left_at TEXT, cured_minutes INTEGER NOT NULL DEFAULT -1, cured_seconds INTEGER NOT NULL DEFAULT -1, " +
+            "end_reason INTEGER NOT NULL DEFAULT 0, alarm_flag INTEGER NOT NULL DEFAULT 0, " +
+            "operator_note TEXT NOT NULL DEFAULT '', prior_cured_minutes INTEGER NOT NULL DEFAULT 0)", null);
+        db.ExecuteNonQuery(
+            "INSERT INTO slot_product_trace " +
+            "(rack, level, location_code, product_sn, bound_at, curing_started_at, planned_minutes, " +
+            " left_at, cured_minutes, cured_seconds, end_reason, alarm_flag) VALUES " +
+            "(2, 1, 'B02', 'SN-OLD', '2026-11-10 08:00:00', '2026-11-10 08:01:00', 1440, " +
+            " '2026-11-10 08:02:00', 480, 28800, 2, 1)", null);
+
+        var store = new SlotProductTraceStore(db);
+        store.EnsureSchema();                    // 老库升级：ALTER 补列（缺省 0）
+        Assert.Equal(1, store.LoadTakeOutIndex());        // 未解除 → 照常入账
+        Assert.True(store.DismissTakeOut("SN-OLD"));     // 补列后能正常解除
+        Assert.Equal(0, store.LoadTakeOutIndex());
+        Assert.Null(store.TryGetTakeOut("SN-OLD"));
     }
 
     [Fact(DisplayName = "追溯库：一件产品一行（同库位多产品=多行）+ 逐段盖章")]

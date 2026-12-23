@@ -8,7 +8,7 @@
 ![WPF](https://img.shields.io/badge/UI-WPF-5C2D91)
 ![数据库](https://img.shields.io/badge/SQLite-3.x-044A64?logo=sqlite&logoColor=white)
 ![通讯](https://img.shields.io/badge/Modbus-TCP-00599C)
-![测试](https://img.shields.io/badge/xUnit-644%20passing-brightgreen)
+![测试](https://img.shields.io/badge/xUnit-713%20passing-brightgreen)
 ![平台](https://img.shields.io/badge/OS-Windows-lightgrey?logo=windows11&logoColor=white)
 
 一套 .NET 8 解决方案：两个可独立部署的 WPF 上位机程序（固化程控 + CIM 整线过账），共享一个业务内核。
@@ -40,9 +40,15 @@ IO 耦合器（Modbus TCP）**30 仓位**程控（双架 60）：
   全机聚合自动写灯。
 
 - **扫码上料三段式**：扫库位码开始 → 逐个扫产品码 → 再扫一次同库位码结束；
-  一库位可放多产品，绑定落盘重启不丢。放回件三道闸防呆（禁放回原库位 /
-  禁在制库位加新产品 / 禁混装），放回时弹窗问固化时长口径；扫码枪 TCP /
-  串口双接入（TCP 现役），配置窗保存即热重建连接。
+  一库位可放多产品，绑定落盘重启不丢。放回件三道闸防呆：**原库位本轮固化已开计时
+  且托盘未离架**时禁放回原库位、禁往在制库位加新产品、禁混装，放回时弹窗问固化
+  时长口径；原库位已离架空闲/新一轮托盘刚放上后，同一产品可放回原库位（弹窗提示
+  “原库位上一轮已结束，本次仍放回库位 X”，绑定成功后自动清待放回台账，V0.0.125
+  消死锁）；扫码枪 TCP / 串口双接入（TCP 现役），配置窗保存即热重建连接。
+- **库位绑定管理（管理员+，V0.0.125）**：「设置 ▾ → 库位绑定」两个页签——
+  ① 库位绑定（逐件【移除】误扫产品，**在制库位也允许**；【清空本库位】仅空闲库位，
+  在制置灰由 Core 兜底拦）② 待放回产品（【解除】待放回履历，之后按全新件处理、
+  重启不再入账）；解绑只清运行期绑定/台账，不改固化计时与计划，追溯历史行保留。
 - **单线过账**：托盘到位 = 进站、离开 = 固化时间 + 出站，出站被接受自动
   累加"已生产"；全参数界面可配、保存即热生效。
 - **IO 点表配置窗**：设备增删 / 批量生成 / 绑定表行内直编（中文语义），
@@ -77,36 +83,48 @@ IO 耦合器（Modbus TCP）**30 仓位**程控（双架 60）：
 
 ### 程序② CimGateway —— CIM 整线过账
 
-MES 多机网关（8 机台 Modbus TCP 统一底座）：**触发 → JSON → POST → 回写**。
+MES 整线网关（6 条网线 / Modbus TCP 统一底座，内部按 8 槽建、前 6 槽显示）：
+**触发 → JSON → POST → 回写**。无边框自绘 + 浅色/深色双主题。
 
 ![程序②主窗](docs/images/gw-main.png)
 
-- **整线汇总条 + 8 机台过账卡片**：在线/启用、今日过账成败、MES 端点最近
-  报文状态；卡片含 6 接口状态微表（触发/成功/失败/结果点），可切单台看接口明细。
-- **整线过账映射（配置驱动，V0.0.115）**：`config\mes_posting.json` 定义
-  「哪个工站的哪个触发字 → 往哪个接口的哪个字段填什么值」，K 列全部上报项
-  都在文件里；**现场在「设置 → 过账映射」窗里直接改 PLC 地址/系数/编号，
-  保存即生效**（详见 [配置手册](docs/整线过账_配置手册_20261210.md)）。
-  出厂 `Enabled=false` 不发送，确认地址后打开。
+- **顶栏（V0.0.39 精简）**：CIM 标志 + 时钟 + 授权状态；连接设备 / 模拟触发
+  （仅演示模式）/ 日志 / 登录 / 设置 ▾（网关设置、过账映射、调试、修改密码、
+  快捷方式、软件激活、语言、主题）/ 系统三钮。
+- **整线汇总条 + 6 线体过账卡片（3×2）**：在线/启用、今日过账成败（进程内累计、
+  重启清零）、MES 端点最近报文、扫描周期；卡片含心跳灯、今日三数、6 接口状态
+  微表与最新消息行，可切单台看 8 列接口明细 + 最近触发流。
 - **6 条网线**（客户 12/10 口径）：Offline-A / Offline-B / Offline-C /
   Assembly line（本程序执行）+ 固化架(A线) / 固化架(C线)（固化程控执行，
   本程序只展示）——主窗 6 张卡、映射窗 6 条线体一一对应。
-- **模拟演示（`Simulate=1`）**：8 模拟机台自动连接、定时 + 手动触发，内置
-  模拟 MES 桩自动应答——无任何外部依赖即可全链路演示。
-- **配置 / 调试 / 日志三窗**：机台连接与接口地址两页保存即重连（无需重启）；
-  6 接口表单手工调试（0033 已对齐客户 21 字段表）；日志窗按机台分页。
+- **整线过账映射（配置驱动，V0.0.115）**：`config\mes_posting.json` 定义
+  「哪个工站的哪个触发字 → 往哪个接口的哪个字段填什么值」，K 列全部上报项
+  都在文件里；**现场在「设置 ▾ → 过账映射」窗（登录后可见）直接改触发字 /
+  PLC 地址 / 类型 / 系数 / 小数位 / PRA_CODE / 字段，保存即重载引擎**（不重启、
+  不重连机台；详见 [配置手册](docs/整线过账_配置手册_20261210.md)）。
+  出厂 `Enabled=false` 不发送，确认地址后打开；固化架两条线体只读展示。
+- **模拟演示（`Simulate=1`）**：6 线体开机自动连接、每 7 秒定时 + 顶栏「模拟触发」
+  手动注入，内置模拟 MES 桩（5012 起）自动应答——无任何外部依赖即可全链路演示。
+- **配置 / 调试 / 日志 / 报警四窗**：网关设置（dev 专属，机台连接 + 接口地址两页，
+  **保存即热重建连接、无需重启**，测试连接用表单草稿值直测）；MES 调试窗
+  （6 接口表单，共用 16 字段 + API0033 专有 17 字段 = 33 行按接口显隐，可存
+  `mes_params.json` / 手动上传）；三列日志窗（全部机台 / 分机台，清空只清显示）；
+  非模态报警窗（每台报一次弹一次，失败不自动重传）。
+- **登录与改密**：`admin` / `dev` 两档账号（密码 PBKDF2 哈希 + 记住密码 DPAPI
+  密文）；改密为独立窗——admin 只能改自己（需旧密码），dev 可代改他人（免旧密），
+  新密码 ≥6 位。
 
-| 网关配置 | MES 调试窗 |
+| 网关设置（dev 专属） | MES 调试窗 |
 | --- | --- |
-| ![网关配置窗](docs/images/gw-config.png) | ![MES 调试窗](docs/images/gw-debug.png) |
+| ![网关设置窗](docs/images/gw-config.png) | ![MES 调试窗](docs/images/gw-debug.png) |
 
 | 过账映射（6 条网线 / 工站 / 上报项，PLC 地址现场配置） |
 | --- |
 | ![过账映射窗](docs/images/gw-posting.png) |
 
-| 日志窗 | 登录窗 |
-| --- | --- |
-| ![日志窗](docs/images/gw-log.png) | ![登录窗](docs/images/gw-login.png) |
+| 日志窗 | 登录窗 | 修改密码窗 |
+| --- | --- | --- |
+| ![日志窗](docs/images/gw-log.png) | ![登录窗](docs/images/gw-login.png) | ![修改密码窗](docs/images/gw-changepwd.png) |
 
 ---
 
@@ -128,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release -Pack
 
 # 4. 模拟联调（无真机）：把 exe 同目录 config/config.ini 里 [setting] Simulate=1
-#    - CimGateway 直起即模拟 8 机台自动连接，每 7s 自动触发 + 顶栏「模拟触发」
+#    - CimGateway 直起即模拟 6 线体自动连接，每 7s 自动触发 + 顶栏「模拟触发」
 #      按钮手动注入；MES URL 未配置时内置模拟桩自动应答（全链路自洽演示）
 #    - CureStation 直起即 Mock 总线按仓位流转演示（主窗设置下拉可即时切换）
 ```
@@ -163,6 +181,11 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
 > 发布包内带 guard native 与 `integrity.dat`，篡改任一受保护文件或被附加调试器都会
 > 被原生核拦截（授权失效 / 功能校验返回完整性错误）。`integrity.dat` 生成后不得再改
 > 受保护文件，改文件须重跑加固重新生成。
+> **V0.0.124 / kaleidoscope V2.11.2** 起工具链通用化：新增 `Tools\obfuscate-host.ps1`
+> （用 Obfuscar 的宿主统一混淆入口，CureLine 走 ConfuserEx 不接入）、`harden-release.ps1`
+> 增加 `-SkipNative` / `-AllowRenamedPublicApi`、`build-native.ps1` 的 stamp 改为源指纹 + 产物
+> 哈希两行（防 Debug/Release 共用 `-OutDir` 误跳过）、库混淆模板加 `UseUnicodeNames=true`；
+> CureLine 的调用参数与加固口径不变（仍 `-ForceNative` 一步完成 guard native + 签名清单）。
 
 ---
 
@@ -183,12 +206,17 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
   登录后连续无键鼠操作（弹窗内操作也算活动）达到上限自动退回未登录态——静默
   不弹框，日志一行 + 顶栏回"未登录"；改后重启生效。
 
+程序② CimGateway 账号独立（`users` 表，与程序①不共用）：仅 `admin`（普通管理）/
+`dev`（最高权限）两档，无操作员角色；无用户管理窗，改密走「设置 ▾ → 修改密码」
+独立窗；网关设置仅 `dev` 可见，过账映射 / 修改密码 / 快捷方式 / 软件激活需登录；
+记住密码按账号存 DPAPI 密文（改密后需用新密码登录一次刷新记忆）。
+
 ---
 
 ## 软件授权（kaleidoscope Kaleidoscope.Security，ECDsa 激活码）
 
 - **真源收口（V0.0.62；V0.0.121 子模块升 V2.10.10；V0.0.122 升 V2.10.12；
-  V0.0.123 升 V2.11.0）**：授权判定在 kaleidoscope 子模块 `Kaleidoscope.Security`——
+  V0.0.123 升 V2.11.0；V0.0.124 升 V2.11.2）**：授权判定在 kaleidoscope 子模块 `Kaleidoscope.Security`——
   V2.10.10 起**验签/设备指纹/五态状态机/防回拨水位整体下沉到原生 x64 DLL
   `KxSecurityNative.dll`**（C++ `/MT`，`.def` 序号导出），托管 `LicenseGate`/`KxNative`
   只是 P/Invoke 薄封装，防反编译绕过；**该 DLL 必须与 exe 同目录部署**（缺失按未激活
@@ -296,8 +324,8 @@ CureLine/
 │   ├── CureLine.Core/    共享业务：IO 点表 / 固化工艺 / 过账 / 通讯底座 / VM 基建
 │   ├── CureStation/      程序①固化程控（30 仓位主窗 + 6 功能窗 + 双主题）
 │   └── CimGateway/       程序②CIM 整线过账（网关视图 + 配置/调试/日志窗）
-├── tests/CureLine.Tests/ 690 例 xUnit（本地桩 MES / 状态机桩 / Fake 对话框）
-├── extern/kaleidoscope/  子模块（独立仓库 V2.11.0）：Modbus/HSL 通讯 + Flowing 原语 + Security 薄封装（Release 自动 Obfuscar 混淆）+ 原生授权核 native/KxSecurityNative（ReleaseGuard 去明文）+ Tools 加固工具（build-native/make-integrity/harden-release/IntegritySigner）
+├── tests/CureLine.Tests/ 713 例 xUnit（本地桩 MES / 状态机桩 / Fake 对话框）
+├── extern/kaleidoscope/  子模块（独立仓库 V2.11.2）：Modbus/HSL 通讯 + Flowing 原语 + Security 薄封装（Release 自动 Obfuscar 混淆）+ 原生授权核 native/KxSecurityNative（ReleaseGuard 去明文）+ Tools 加固工具（build-native/make-integrity/harden-release/obfuscate-host/IntegritySigner）
 ├── docs/                 拆分设计 + 培训手册（md/pdf）+ 配图 docs/images/
 ├── tools/build.ps1       一键构建/测试/发版（子模块原生核 + 子模块按配置建并自动混淆 + 无兜底/native 哈希/库混淆断言 + harden-release 加固（guard native + 签名 integrity.dat）+ 打包）
 ├── tools/DocShot/        文档截图 harness
@@ -320,7 +348,9 @@ CureLine/
 - [整线过账 配置手册](docs/整线过账_配置手册_20261210.md) —— 现场改 `mes_posting.json`
 - [整线过账 初版交付说明](docs/整线过账_初版交付说明_20261210.md) —— 实测步骤 + 客户确认清单
 - [AGENTS.md](AGENTS.md) —— 维护规范（开工必读）｜[CHANGELOG.md](CHANGELOG.md) —— 版本日志
-- PDF 版在 `docs/pdf/`
+- 6 份培训手册（固化程控 / 整线网关各 操作员 / 客户技术工艺 / 内部）与 V0.0.124 行为同步；
+  配图 25 张由 `tools/DocShot/check_config.py` 白名单锁定，`check_docs.py --pdf` 校验
+  标题 / 配图 / 客户版禁词 / PDF 齐全；PDF 版在 `docs/pdf/`（由 `md_to_pdf.py` 生成，均 >50KB）。
 
 ---
 

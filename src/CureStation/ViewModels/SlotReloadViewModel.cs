@@ -70,10 +70,13 @@ public sealed class SlotReloadViewModel : ViewModelBase
         PriorMinutes = prompt.PriorMinutes;
         PlanMinutes = prompt.PlanMinutes;
 
-        Message =
-            $"产品 {prompt.ProductSn} 之前在库位 {prompt.PreviousLocationCode} 中途取出，" +
-            $"取出时已累计固化 {prompt.PriorMinutes} 分钟。本次放入库位 {prompt.LocationCode}，" +
-            "请确认本盘的固化时长口径（同一库位的固化时间必须统一）。";
+        Message = prompt.IsOriginLocation
+            ? $"产品 {prompt.ProductSn} 之前在库位 {prompt.PreviousLocationCode} 中途取出，" +
+              $"取出时已累计固化 {prompt.PriorMinutes} 分钟。原库位上一轮已结束，本次仍放回库位 {prompt.LocationCode}，" +
+              "请确认本盘的固化时长口径（同一库位的固化时间必须统一）。"
+            : $"产品 {prompt.ProductSn} 之前在库位 {prompt.PreviousLocationCode} 中途取出，" +
+              $"取出时已累计固化 {prompt.PriorMinutes} 分钟。本次放入库位 {prompt.LocationCode}，" +
+              "请确认本盘的固化时长口径（同一库位的固化时间必须统一）。";
 
         ResumeCommand = new RelayCommand(() => { Choice = SlotReloadChoice.Resume; close(); });
         FreshCommand = new RelayCommand(() => { Choice = SlotReloadChoice.Fresh; close(); });

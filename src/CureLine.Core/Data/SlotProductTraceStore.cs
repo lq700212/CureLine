@@ -279,10 +279,26 @@ public sealed class SlotProductTraceStore
     /// <summary>写锁：同进程内写操作串行（SQLite 写锁是文件级的，避免 SQLITE_BUSY）。</summary>
     private readonly object _writeGate = new();
 
+    /// <summary>
+    /// 建表/建视图一次性闸（V0.0.126 启动提速）：EnsureSchema 原先在 MainViewModel
+    /// 构造里同步跑在 UI 线程（SQLite 打开+DDL 冷启动可上百 ms），现改后台线程建，
+    /// 各 DB 公共方法入口先过 EnsurePrepared——还没建好就现场补建一次（幂等），
+    /// 保证任何调用顺序都不会撞"no such table"。
+    /// </summary>
+    private readonly object _schemaGate = new();
+    private volatile bool _schemaReady;
+
     /// <summary>构造（注入数据库句柄）。</summary>
     public SlotProductTraceStore(SqliteHelper db)
     {
         _db = db;
+    }
+
+    /// <summary>未建表就补建（所有 DB 方法入口调用；已就绪路径只是一次布尔读）。</summary>
+    private void EnsurePrepared()
+    {
+        if (!_schemaReady)
+            EnsureSchema();
     }
 
     /// <summary>
@@ -296,6 +312,18 @@ public sealed class SlotProductTraceStore
     ///   - 视图每次 DROP+CREATE 重建（派生数据零风险，顺带补上 cured_seconds 汇总列）。
     /// </summary>
     public void EnsureSchema()
+    {
+        lock (_schemaGate)
+        {
+            if (_schemaReady)
+                return;
+            EnsureSchemaCore();
+            _schemaReady = true;
+        }
+    }
+
+    /// <summary>建表/迁移/重建视图本体（调用方持 _schemaGate；写操作由 _writeGate 串行）。</summary>
+    private void EnsureSchemaCore()
     {
         lock (_writeGate)
         {
@@ -316,7 +344,8 @@ public sealed class SlotProductTraceStore
                 "end_reason INTEGER NOT NULL DEFAULT 0, " +
                 "alarm_flag INTEGER NOT NULL DEFAULT 0, " +
                 "prior_cured_minutes INTEGER NOT NULL DEFAULT 0, " +
-                "operator_note TEXT NOT NULL DEFAULT '')", null);
+                "operator_note TEXT NOT NULL DEFAULT '', " +
+                "takeout_dismissed INTEGER NOT NULL DEFAULT 0)", null);
 
             // 老库补列（幂等：列已在则跳过）。
             if (!ColumnExists("slot_product_trace", "prior_cured_minutes"))
@@ -331,6 +360,14 @@ public sealed class SlotProductTraceStore
                     "ALTER TABLE slot_product_trace " +
                     "ADD COLUMN cured_seconds INTEGER NOT NULL DEFAULT -1", null);
                 BackfillCuredSeconds();
+            }
+            // V0.0.125：人工解除待放回标记列（0=正常待放回；1=管理员已解除，不再算待放回；
+            // 历史行原样保留供追溯报表查询）。老库缺列自动补 0。
+            if (!ColumnExists("slot_product_trace", "takeout_dismissed"))
+            {
+                _db.ExecuteNonQuery(
+                    "ALTER TABLE slot_product_trace " +
+                    "ADD COLUMN takeout_dismissed INTEGER NOT NULL DEFAULT 0", null);
             }
 
             // 库位汇总视图：一个库位一行（现场看"这个库位放过几个、几个正常"）。
@@ -416,6 +453,7 @@ public sealed class SlotProductTraceStore
     {
         if (string.IsNullOrWhiteSpace(productSn))
             return 0;
+        EnsurePrepared();
         string sn = productSn.Trim();
         long id;
         lock (_writeGate)
@@ -448,6 +486,7 @@ public sealed class SlotProductTraceStore
     /// </summary>
     public void MarkLoadConfirmed(int rack, int level, DateTimeOffset at)
     {
+        EnsurePrepared();
         lock (_writeGate)
         {
             _db.ExecuteNonQuery(
@@ -468,6 +507,7 @@ public sealed class SlotProductTraceStore
     /// </summary>
     public void MarkCuringStarted(int rack, int level, DateTimeOffset at, int plannedMinutes)
     {
+        EnsurePrepared();
         lock (_writeGate)
         {
             _db.ExecuteNonQuery(
@@ -495,6 +535,7 @@ public sealed class SlotProductTraceStore
     public void MarkLeft(int rack, int level, DateTimeOffset at, int curedSeconds,
         SlotTraceEndReason reason, bool alarmFlag = false, string? note = null)
     {
+        EnsurePrepared();
         lock (_writeGate)
         {
             _db.ExecuteNonQuery(
@@ -536,6 +577,7 @@ public sealed class SlotProductTraceStore
     {
         if (string.IsNullOrWhiteSpace(productSn))
             return -1;
+        EnsurePrepared();
         string sn = productSn.Trim();
         int totalSeconds = -1;
         lock (_writeGate)
@@ -593,6 +635,7 @@ public sealed class SlotProductTraceStore
     /// </summary>
     public void MarkAlarm(int rack, int level)
     {
+        EnsurePrepared();
         lock (_writeGate)
         {
             _db.ExecuteNonQuery(
@@ -611,6 +654,7 @@ public sealed class SlotProductTraceStore
     /// <summary>按条件查流水（默认按绑定时刻倒序，最新的在最前）。</summary>
     public List<SlotTraceRow> Query(SlotTraceFilter filter, int skip, int take)
     {
+        EnsurePrepared();
         var (where, ps) = BuildWhere(filter);
         string sql =
             "SELECT id, rack, level, location_code, product_sn, bound_at, " +
@@ -652,6 +696,7 @@ public sealed class SlotProductTraceStore
     /// <summary>按条件数流水条数（分页用）。</summary>
     public int Count(SlotTraceFilter filter)
     {
+        EnsurePrepared();
         var (where, ps) = BuildWhere(filter);
         object? v = _db.ExecuteScalar(
             "SELECT COUNT(1) FROM slot_product_trace" + where, ps);
@@ -664,6 +709,7 @@ public sealed class SlotProductTraceStore
     /// </summary>
     public SlotTraceStats Stats(SlotTraceFilter filter)
     {
+        EnsurePrepared();
         var (where, ps) = BuildWhere(filter);
         // 多列聚合取**整行**（ExecuteScalar 只回第一列——用错会永远拿到 0）。
         var row = _db.ExecuteDataRow(
@@ -692,6 +738,7 @@ public sealed class SlotProductTraceStore
     /// </summary>
     public List<SlotTraceSummaryRow> QuerySummary(SlotTraceFilter filter, int skip, int take)
     {
+        EnsurePrepared();
         var (where, ps) = BuildSummaryWhere(filter);
         string sql =
             "SELECT s.rack, s.level, s.location_code, s.product_count, s.finished_count, " +
@@ -727,6 +774,7 @@ public sealed class SlotProductTraceStore
     /// <summary>库位汇总条数（分页用）。</summary>
     public int CountSummary(SlotTraceFilter filter)
     {
+        EnsurePrepared();
         var (where, ps) = BuildSummaryWhere(filter);
         object? v = _db.ExecuteScalar(
             "SELECT COUNT(1) FROM slot_trace_summary s" + where, ps);
@@ -777,27 +825,66 @@ public sealed class SlotProductTraceStore
     /// <summary>
     /// 移出待放回台账（产品重新上料时调——它已经回到产线上了）。
     /// </summary>
-    private void RemoveTakeOut(string? productSn)
+    private bool RemoveTakeOut(string? productSn)
     {
         if (string.IsNullOrWhiteSpace(productSn))
-            return;
+            return false;
         lock (_takeOutGate)
-            _takeOutIndex.Remove(productSn.Trim());
+            return _takeOutIndex.Remove(productSn.Trim());
+    }
+
+    /// <summary>
+    /// 【人工解除待放回·管理员+ 绑定管理窗用】解除某产品的"中途取出待放回"履历：
+    ///   · 把该 SN 的"中途取出"历史行盖 `takeout_dismissed=1`（**不删历史行**——
+    ///     slot_product_trace 是质量追溯事实，报表仍能查到它当时中途取出、已固化时长）；
+    ///   · 同时从内存待放回台账移除该 SN；
+    ///   · 重启后 LoadTakeOutIndex 过滤掉 dismissed 行，不会把它重新装回台账；
+    ///   · 解除后该产品再扫码按全新件处理（可放回原库位、不弹续接口径）；
+    ///     以后重新上料再被中途取出时，新产生的"中途取出"记录 dismissed 缺省 0，
+    ///     会重新登记台账（不影响的后续生命周期）。
+    ///
+    /// 线程纪律（铁律 2）：写 SQLite——调用方必须放后台线程（绑定管理窗 VM 走 Task.Run）；
+    /// 返回 true=确有记录/台账被解除（false=该 SN 当前不在待放回状态）。
+    /// </summary>
+    public bool DismissTakeOut(string? productSn)
+    {
+        if (string.IsNullOrWhiteSpace(productSn))
+            return false;
+        EnsurePrepared();
+        string sn = productSn.Trim();
+        int rows;
+        lock (_writeGate)
+        {
+            rows = _db.ExecuteNonQuery(
+                "UPDATE slot_product_trace SET takeout_dismissed = 1 " +
+                "WHERE product_sn = @sn AND end_reason = @er AND takeout_dismissed = 0",
+                new Dictionary<string, object?>
+                {
+                    ["@sn"] = sn,
+                    ["@er"] = (int)SlotTraceEndReason.TakenOut,
+                });
+        }
+        bool had = RemoveTakeOut(sn);
+        return rows > 0 || had;
     }
 
     /// <summary>
     /// 装载待放回台账（启动时后台调一次，DB IO——铁律 2）。
     ///
-    /// 判定口径：某个 SN 的**最新一条**记录是"中途取出"（end_reason=2）
-    /// → 该产品当前是待放回件。若它后来重新上料过，会有更新的一条记录
-    /// （end_reason=0 或放行），自然就不在结果里了——不需要额外的状态位。
+    /// 判定口径：某个 SN 的**最新一条**记录是"中途取出"（end_reason=2）且未被
+    /// 管理员解除（takeout_dismissed=0）→ 该产品当前是待放回件。若它后来重新
+    /// 上料过，会有更新的一条记录（end_reason=0 或放行），自然就不在结果里了
+    /// ——不需要额外的状态位。V0.0.125：管理员"解除待放回"会盖
+    /// takeout_dismissed=1，重启后同样不再入账（历史行保留）。
     /// </summary>
     public int LoadTakeOutIndex()
     {
+        EnsurePrepared();
         var table = _db.ExecuteDataTable(
             "SELECT t.rack, t.level, t.product_sn, t.cured_seconds, t.left_at " +
             "FROM slot_product_trace t " +
             "WHERE t.end_reason = @er " +
+            "  AND COALESCE(t.takeout_dismissed, 0) = 0 " +
             "  AND t.id = (SELECT MAX(t2.id) FROM slot_product_trace t2 " +
             "               WHERE t2.product_sn = t.product_sn)",
             new Dictionary<string, object?> { ["@er"] = (int)SlotTraceEndReason.TakenOut });

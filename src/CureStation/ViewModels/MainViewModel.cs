@@ -159,6 +159,26 @@ public sealed class RackSlotViewModel : ViewModelBase
         private set => Set(ref _planText, value);
     }
 
+    // 文字缓存键（V0.0.126 性能）：500ms 拍里绝大多数卡数值没变——按"分钟值+单位"
+    // 命中缓存就跳过字符串拼装，避免 30 卡×每拍反复分配字符串白喂 GC。
+    private int _planTextMinutes = -1;
+    private PolicyTimeUnit? _planTextUnit;
+    private PolicyTimeUnit? _syncedUnit;
+
+    private string _slotTip = "";
+    /// <summary>
+    /// 卡片悬停提示（V0.0.126）：原先卡模板内嵌 5 个 TextBlock 的 ToolTip（30 卡×5=150
+    /// 个元素+绑定在启动布局时同步建出，是首帧 200ms+ 的一部分）；改为这里一次拼好
+    /// 单字符串，XAML 直接 ToolTip 绑定（内容与旧五段式逐行一致），文案变了才通知。
+    /// </summary>
+    public string SlotTip
+    {
+        get => string.IsNullOrEmpty(_slotTip)
+            ? $"{Title}\n{_bindingText}\n{_slotStateText}\n光栅 {_grillText}\n灯 {_lampText}"
+            : _slotTip;
+        private set => Set(ref _slotTip, value);
+    }
+
     /// <summary>"计划 X"文本拼装（分钟口径"N分"；小时口径 HourText 智能省略零段）。</summary>
     private static string FormatPlan(int planMinutes) => planMinutes > 0
         ? $"计划 {DurationUnit.Text(planMinutes)}"
@@ -272,8 +292,12 @@ public sealed class RackSlotViewModel : ViewModelBase
     private void ApplyKind(string kind, int remainMinutes, int totalMinutes)
     {
         Kind = kind;
-        TotalMin = Math.Max(0, totalMinutes);
-        RemainMin = TotalMin > 0 ? Math.Clamp(remainMinutes, 0, TotalMin) : 0;
+        int newTotal = Math.Max(0, totalMinutes);
+        int newRemain = newTotal > 0 ? Math.Clamp(remainMinutes, 0, newTotal) : 0;
+        // V0.0.126：数值没变且显示单位没变时跳过大数字四段/副文重拼（500ms 拍稳态零分配）。
+        bool numbersChanged = TotalMin != newTotal || RemainMin != newRemain;
+        TotalMin = newTotal;
+        RemainMin = newRemain;
         ProgressRatio = TotalMin > 0
             ? Math.Clamp((TotalMin - RemainMin) / (double)TotalMin, 0, 1)
             : 0;
@@ -281,10 +305,32 @@ public sealed class RackSlotViewModel : ViewModelBase
             ? Math.Clamp((int)Math.Round(100.0 * (TotalMin - RemainMin) / TotalMin,
                 MidpointRounding.AwayFromZero), 0, 100)
             : 0;
-        SyncDisplayTexts();
+        if (numbersChanged || _syncedUnit != DurationUnit.Current)
+            SyncDisplayTexts();
         // 空闲计划预览（V0.0.58）：只对 Idle 态给"计划 X"字面（策略三级解析值），
         // 其它态清空——XAML 以 Kind=Idle 触发器控显隐，非空闲卡不出现该行。
-        PlanText = kind == "Idle" ? FormatPlan(_planMinutes) : "";
+        if (kind == "Idle")
+            UpdatePlanText();
+        else
+            ClearPlanText();
+    }
+
+    /// <summary>Idle 态计划文本按"分钟+单位"缓存命中，避免每拍重复 FormatPlan。</summary>
+    private void UpdatePlanText()
+    {
+        if (_planTextMinutes == _planMinutes && _planTextUnit == DurationUnit.Current
+            && _planText.Length > 0)
+            return;
+        PlanText = FormatPlan(_planMinutes);
+        _planTextMinutes = _planMinutes;
+        _planTextUnit = DurationUnit.Current;
+    }
+
+    private void ClearPlanText()
+    {
+        PlanText = "";
+        _planTextMinutes = -1;
+        _planTextUnit = null;
     }
 
     /// <summary>
@@ -319,6 +365,9 @@ public sealed class RackSlotViewModel : ViewModelBase
     public void Refresh(PointTableSnapshot snapshot, bool hasTable, SlotStatus? machineStatus = null,
         int planMinutes = 0, int boundProductCount = 0, bool bindingMissing = false)
     {
+        // 记录刷新前字段引用：内容没变（Set/string 引用都相等）就不重建 ToolTip 串。
+        string oldBinding = _bindingText, oldState = _slotStateText,
+            oldGrill = _grillText, oldLamp = _lampText;
         // 绑定信息与流程状态无关，每拍先落（即使点表未配置也照常显示已存绑定）。
         BoundProductCount = boundProductCount;
         BindingMissing = bindingMissing && boundProductCount <= 0;
@@ -331,7 +380,10 @@ public sealed class RackSlotViewModel : ViewModelBase
         if (!hasTable)
         {
             SlotStateText = "未配置";
+            GrillText = "—";
+            LampText = "灭";
             ApplyKind("NotConfigured", 0, 0);
+            UpdateSlotTip(oldBinding, oldState, oldGrill, oldLamp);
             return;
         }
 
@@ -377,6 +429,22 @@ public sealed class RackSlotViewModel : ViewModelBase
         else if (green == true) ApplyKind("Done", 0, 0);
         else if (tray == true) ApplyKind("Gate", 0, 0);
         else ApplyKind("Idle", 0, 0);
+
+        UpdateSlotTip(oldBinding, oldState, oldGrill, oldLamp);
+    }
+
+    /// <summary>
+    /// 重建悬停 ToolTip 文本（仅当绑定/状态/光栅/灯任一字段内容变化时）。
+    /// 文案与旧卡模板内嵌的五段 ToolTip 逐行一致：架层标题 / 已绑件数 / 状态 / 光栅 / 灯。
+    /// </summary>
+    private void UpdateSlotTip(string oldBinding, string oldState, string oldGrill, string oldLamp)
+    {
+        if (ReferenceEquals(oldBinding, _bindingText)
+            && ReferenceEquals(oldState, _slotStateText)
+            && ReferenceEquals(oldGrill, _grillText)
+            && ReferenceEquals(oldLamp, _lampText))
+            return;
+        SlotTip = $"{Title}\n{_bindingText}\n{_slotStateText}\n光栅 {_grillText}\n灯 {_lampText}";
     }
 
     private static string BoolText(bool? v) => v == true ? "ON" : v == false ? "OFF" : "—";
@@ -402,19 +470,29 @@ public sealed class RackSlotViewModel : ViewModelBase
     /// </summary>
     public void RefreshUnitText()
     {
+        string oldBinding = _bindingText, oldState = _slotStateText,
+            oldGrill = _grillText, oldLamp = _lampText;
         if (_lastCuring is { AlarmGrill: true })
             SlotStateText = "占用";   // 报警快照（Phase=Curing）重拼不回退"计时中"字面——下一次 500ms 拍才自愈
         else if (_lastCuring is { } s && s.RemainMinutes > 0)
             SlotStateText = DescribeCuring(s);
         // 空闲计划预览随显示单位换口径（"计划 2小时"↔"计划 120 分"——用
         // 最近一拍缓存的 _planMinutes 重拼，不等 500ms 拍；非 Idle 态清空兜底）。
-        PlanText = Kind == "Idle" ? FormatPlan(_planMinutes) : "";
+        if (Kind == "Idle")
+        {
+            _planTextUnit = null;   // 单位变了，让缓存重算
+            UpdatePlanText();
+        }
+        else
+            ClearPlanText();
         SyncDisplayTexts();
+        UpdateSlotTip(oldBinding, oldState, oldGrill, oldLamp);
     }
 
     /// <summary>按当前显示单位落大数字四段/显隐开关与副文（数值源恒分钟；ApplyKind 与单位切换共用）。</summary>
     private void SyncDisplayTexts()
     {
+        _syncedUnit = DurationUnit.Current;
         bool isHours = DurationUnit.Current == PolicyTimeUnit.Hours;
         var (num1, unit1, num2, unit2) = DurationUnit.SplitBig(RemainMin);
         RemainNum1 = num1;
@@ -616,7 +694,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         null => "未登录——设置收拢的是管理功能，请先登录",
         OperatorRole.Operator => "操作员无管理权限（除工单外），设置不可用",
-        _ => "重新连接 / 演示 / 用户管理 / 工艺策略 / 过账配置 / IO 测试 / 点表 / 软件激活 / 主题",
+        _ => "重新连接 / 演示 / 用户管理 / 工艺策略 / 过账配置 / IO 测试 / 点表 / 扫码枪 / 库位绑定 / 软件激活 / 主题",
     };
 
     /// <summary>
@@ -880,6 +958,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     /// <summary>打开固化追溯报表（V0.0.97；登录即可见——操作员也要能查追溯）。</summary>
     public RelayCommand OpenTraceReportCommand { get; }
 
+    /// <summary>打开库位绑定管理窗（V0.0.125，管理员+：解绑误扫产品/清空空闲库位绑定/解除待放回）。</summary>
+    public RelayCommand OpenSlotBindingCommand { get; }
+
     public MainViewModel(IDialogService dialogs, IdleLogoutMonitor? idleMonitor = null)
     {
         _dialogs = dialogs;
@@ -914,6 +995,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ToggleSimulateCommand = new RelayCommand(ToggleSimulate);
         OpenLicenseCommand = new RelayCommand(OpenLicense);
         OpenTraceReportCommand = new RelayCommand(OpenTraceReport);
+        OpenSlotBindingCommand = new RelayCommand(OpenSlotBinding);
         // 扫码【取消】：结束当前"待扫产品码"回到等库位码（按钮只在待扫产品时显示）。
         CancelScanCommand = new RelayCommand(() =>
         {
@@ -977,31 +1059,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         // 扫码枪 + 库位绑定（P3.3）：读绑定簿 → 建会话 → 后台启动扫码枪（串口/TCP 按配置）。
         // 放在总线启动前——首拍刷新就能把已存绑定的产品码挂到卡片上。
         InitScanner();
-        // 追溯库建表 + 建视图（V0.0.97；幂等——启动时调一次，删表重建也安全）。
-        try
+        // 追溯库建表 + 建视图 + 待放回台账装载（V0.0.126 启动提速）：原先 EnsureSchema
+        // 同步跑在 UI 线程（SQLite 打开 + DDL 冷启动可上百 ms，且本身属 UI 线程 DB IO）；
+        // 现整段下沉后台（SlotProductTraceStore 各 DB 方法入口自带 EnsurePrepared 兜底，
+        // 即使扫码事件抢先到达也不会撞"no such table"）。扫码判定仍是内存索引零 IO。
+        Task.Run(() =>
         {
-            _trace.EnsureSchema();
-            // 装载"待放回"台账（V0.0.99）：中途取出过、还没重新上料的产品——
-            // 放回时要问固化时长口径。DB IO 放后台线程（铁律 2），扫码判定
-            // 走内存索引（UI 线程零 IO）。
-            Task.Run(() =>
+            try
             {
-                try
-                {
-                    int n = _trace.LoadTakeOutIndex();
-                    if (n > 0)
-                        LocalLogService.Write($"待放回产品台账：装载 {n} 件（中途取出过、尚未重新上料）");
-                }
-                catch (Exception ex)
-                {
-                    LocalLogService.Write($"待放回台账装载失败（{ex.Message}）");
-                }
-            });
-        }
-        catch (Exception ex)
-        {
-            LocalLogService.Write($"追溯库建表失败（{ex.Message}），追溯记录本次不可用");
-        }
+                _trace.EnsureSchema();
+                int n = _trace.LoadTakeOutIndex();
+                if (n > 0)
+                    LocalLogService.Write($"待放回产品台账：装载 {n} 件（中途取出过、尚未重新上料）");
+            }
+            catch (Exception ex)
+            {
+                LocalLogService.Write($"追溯库初始化/待放回台账装载失败（{ex.Message}），追溯记录本次不可用");
+            }
+        });
         LoadPolicyBook();
         // 演示开关初始态：与 StartBus 同源读 ini——顶栏按钮状态与实际总线类型一致
         IsSimulate = IniFile.ReadStr(AppPaths.ConfigIni, "setting", "Simulate", "0") == "1";
@@ -1041,8 +1116,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             takeOutLookup: sn => _trace.TryGetTakeOut(sn),
             // 口径确认弹窗（宿主唯一出口；VM 不自己 new Window）。
             resumeDecider: AskReloadBasis,
-            // 库位占用判定：托盘在架且已进入固化流程的库位不许再添新产品。
-            slotOccupiedProvider: (rack, level) => _machine?.IsSlotOccupied(rack, level) == true);
+            // 库位占用判定：托盘在架且已进入固化流程的库位不许再添新产品/整盘清空。
+            slotOccupiedProvider: (rack, level) => _machine?.IsSlotOccupied(rack, level) == true,
+            // 原库位禁回判据（V0.0.125）：仅"同一盘已开计时且托盘未离开"才拦；原库位
+            // 离架空闲/新一轮 WaitingGate 时允许同一产品放回原库位并走口径确认。
+            originSlotBusyProvider: (rack, level) => _machine?.IsSlotCuringRunActive(rack, level) == true);
         WireBindingEvents(_bindings);
 
         _scanner = new ScannerBarcodeService(_scannerOptions);
@@ -1111,7 +1189,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             log: m => LocalLogService.Write(m),
             takeOutLookup: sn => _trace.TryGetTakeOut(sn),
             resumeDecider: AskReloadBasis,
-            slotOccupiedProvider: (rack, level) => _machine?.IsSlotOccupied(rack, level) == true);
+            slotOccupiedProvider: (rack, level) => _machine?.IsSlotOccupied(rack, level) == true,
+            originSlotBusyProvider: (rack, level) => _machine?.IsSlotCuringRunActive(rack, level) == true);
         WireBindingEvents(_bindings);
 
         var fresh = new ScannerBarcodeService(options);
@@ -1179,10 +1258,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 break;
             case ScanOutcomeKind.ReturnToOriginBlocked:
                 _dialogs.ShowScanNotice(
-                    "扫码被拦截：不能放回原库位",
+                    "扫码被拦截：原库位本轮固化未结束",
                     outcome.Message,
-                    "放回原库位会让同库位产品的固化时间对不上。请把产品放到其它空库位，" +
-                    "放过去时系统会问您这次怎么算固化时长。");
+                    "同一盘还没离架时把中途取出的产品塞回原库位，会让同盘产品的固化时长对不上。" +
+                    "请放到其他空库位；等原库位取件离架（空闲）后，同一产品可以放回原库位，" +
+                    "放回时会弹窗确认这次怎么算固化时长。");
                 break;
             case ScanOutcomeKind.CureBasisConflict:
                 _dialogs.ShowScanNotice(
@@ -1891,6 +1971,21 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         var text = IniFile.ReadStr(AppPaths.ConfigIni, "setting", "AutoLogoutMinutes", "15");
         return int.TryParse(text.Trim(), out var minutes) && minutes > 0 ? minutes : 0;
+    }
+
+    /// <summary>
+    /// 库位绑定管理窗（V0.0.125，管理员+）：解绑误扫产品（逐件，在制库位也允许）/
+    /// 清空空闲库位本轮绑定（在制禁止）/ 解除待放回履历（重启不回来）。
+    /// 窗口内操作只清运行期绑定/台账，不动状态机相位/计时，不删追溯历史行；
+    /// 返回后立即刷卡片与扫码胶囊（窗口操作经会话 Changed 已刷过一次，这里兜底）。
+    /// </summary>
+    private void OpenSlotBinding()
+    {
+        if (!Gate(OperatorRole.Admin, "库位绑定管理"))
+            return;
+        _dialogs.ShowSlotBinding(_bindings, _trace);
+        RefreshSlots();
+        RefreshScanState();
     }
 
     /// <summary>固化追溯报表（V0.0.97）：登录即可开——操作员也要能查追溯

@@ -11,7 +11,9 @@
 
 using System.Windows;
 using CureLine.Core.Curing;
+using CureLine.Core.Data;
 using CureLine.Core.Security;
+using CureLine.Core.Services;
 
 namespace CureStation.ViewModels;
 
@@ -110,6 +112,14 @@ public interface IDialogService
     void ShowScanNotice(string title, string message, string detail);
 
     /// <summary>
+    /// 打开库位绑定管理窗（V0.0.125，管理员+，模态）：解绑误扫产品 / 清空空闲
+    /// 库位本轮绑定 / 解除待放回履历（只清运行期绑定与台账，不动状态机与追溯历史）。
+    /// session=主窗扫码会话（改绑定即落盘并发 Changed 刷新主窗）；trace=追溯库
+    /// （待放回台账的解除写 takeout_dismissed 标记，历史行保留）。
+    /// </summary>
+    void ShowSlotBinding(SlotBindingSession session, SlotProductTraceStore trace);
+
+    /// <summary>
     /// 放回再加工产品时的"固化时长口径"确认窗（V0.0.99，模态）：
     /// 接着之前固化继续 / 完全重新开始 / 取消。返回操作员的选择
     /// （关窗=取消）。这是唯一决定整盘固化时长的入口，VM 不自己拍板。
@@ -120,15 +130,57 @@ public interface IDialogService
     void Shutdown();
 }
 
-/// <summary>生产实现：真 WPF 窗 + MessageBox。</summary>
+/// <summary>生产实现：真 WPF 窗（确认/提示走自绘 ConfirmWindow，风格与其它弹窗统一）。</summary>
 public sealed class DialogService : IDialogService
 {
     public void ShowMessage(string message, string title) =>
-        MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+        ShowConfirmWindow(message, title, confirmOnly: true);
 
     public bool Confirm(string message, string title) =>
-        MessageBox.Show(message, title, MessageBoxButton.YesNo,
-            MessageBoxImage.Question) == MessageBoxResult.Yes;
+        ShowConfirmWindow(message, title, confirmOnly: false);
+
+    /// <summary>
+    /// 自绘确认/提示窗唯一入口（V0.0.126）：替代原生 MessageBox（系统灰底方框与
+    /// 软件圆角主题风格不搭）。必须在 UI 线程创建窗口；后台调用兜底封送回 UI。
+    /// Owner 取当前活动窗口（嵌套模态时挂在最上层弹窗下，防确认框被父窗盖住），
+    /// 无活动窗回落主窗。返回值=点主按钮（确认/知道了）为 true，取消/✕/Esc=false。
+    /// </summary>
+    private static bool ShowConfirmWindow(string message, string title, bool confirmOnly)
+    {
+        var app = Application.Current;
+        if (app != null && !app.Dispatcher.CheckAccess())
+            return app.Dispatcher.Invoke(() => ShowConfirmWindow(message, title, confirmOnly));
+
+        ConfirmWindow? win = null;
+        win = new ConfirmWindow
+        {
+            Owner = CurrentActiveWindow() ?? app?.MainWindow,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var vm = new ConfirmDialogViewModel(title, message, confirmOnly, () => win?.Close());
+        win.Present(vm);
+        return vm.Result;
+    }
+
+    /// <summary>当前界面最上层活动可见窗（嵌套弹窗确认框的 Owner；无则 null）。</summary>
+    private static Window? CurrentActiveWindow()
+    {
+        try
+        {
+            var app = Application.Current;
+            if (app == null)
+                return null;
+            Window? active = null;
+            foreach (Window w in app.Windows)
+                if (w.IsActive && w.IsVisible)
+                    active = w;
+            return active;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public bool ShowPointTable()
     {
@@ -174,6 +226,9 @@ public sealed class DialogService : IDialogService
 
     public (string User, OperatorRole Role)? ShowLogin()
     {
+        // 后台建表/预置账号播种（V0.0.126 启动提速）：登录窗列在册账号前等它收口
+        // （与窗口构建并行，正常已跑完=0 等待；失败只记日志不拦登录窗）。
+        App.WaitDatabaseBootstrap();
         // 生产装配：VM 在服务里 new（测试用 Fake 桩带出预置结果）。
         var vm = new LoginViewModel();
         var win = new LoginWindow
@@ -186,6 +241,8 @@ public sealed class DialogService : IDialogService
 
     public void ShowAccounts(OperatorRole actor)
     {
+        // 后台建表/播种收口（门禁已保证登录过；此处仅防御账号窗先于启动任务完成）。
+        App.WaitDatabaseBootstrap();
         // 生产装配：用户管理窗（admin/dev 门禁在主窗；窗内授权再按实际角色）。
         var win = new AccountManagerWindow
         {
@@ -316,6 +373,20 @@ public sealed class DialogService : IDialogService
         };
         // VM 的关闭回调指向窗：按钮点【知道了】→ VM 命令 → 收窗 → ShowDialog 返回。
         win.Present(new ScanNoticeViewModel(title, message, detail, () => win?.Close()));
+    }
+
+    /// <summary>
+    /// 库位绑定管理窗（V0.0.125，管理员+，模态）：装配 VM（确认框走本服务 Confirm，
+    /// 解除待放回日志写本机操作日志）——窗只做展示与命令转发。
+    /// </summary>
+    public void ShowSlotBinding(SlotBindingSession session, SlotProductTraceStore trace)
+    {
+        var win = new SlotBindingWindow
+        {
+            Owner = Application.Current?.MainWindow,
+        };
+        win.Present(new SlotBindingViewModel(session, trace, Confirm,
+            log: m => LocalLogService.Write(m)));
     }
 
     /// <summary>
