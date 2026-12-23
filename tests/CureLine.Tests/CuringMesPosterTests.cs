@@ -58,6 +58,7 @@ public class CuringMesPosterTests
     public void BoardIn_Posts_Api0030_ActionI_WithWorkOrderAndStaticFields()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0030 = mes.Url;
         MesParamStore.PLANT = "PLANT-MEM"; // 记忆值回退源
@@ -85,6 +86,7 @@ public class CuringMesPosterTests
     public void PostInAtStart_ArriveSilent_CuringStartPosts()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0030 = mes.Url;
         var (poster, _, _) = Make(new CuringMesOptions { Enabled = true, InAt = PostInAt.Start });
@@ -102,6 +104,7 @@ public class CuringMesPosterTests
     public void EmptyRcNo_SkipsPosting()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0030 = mes.Url;
         var book = MakeBook();
@@ -141,6 +144,7 @@ public class CuringMesPosterTests
         // 双架端到端：架 11（2号架）按 RackSides 映射到 L 工位——
         // 工位槽取 book.Left（RC_NO=L-RC1），机台号用 L 工位专用值
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         mes.EnqueueOk(); // 0027
         mes.EnqueueOk(); // 0030
@@ -170,6 +174,7 @@ public class CuringMesPosterTests
     {
         // 对照：同配置下 1 号架未命中映射段 → 照旧 R 工位 + 主机台号
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         mes.EnqueueOk();
         mes.EnqueueOk();
@@ -196,6 +201,7 @@ public class CuringMesPosterTests
     {
         // 新键 ini 往返（铁律 8：新增配置键必须 Load/Save 同步 + 缺省值自愈）
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         Directory.CreateDirectory(AppPaths.ConfigDir);
         var o = new CuringMesOptions
         {
@@ -223,6 +229,7 @@ public class CuringMesPosterTests
     {
         // 双工位开关 ini 往返（铁律 8）；缺省=单工位（现场无双工位→缺省关）
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         Directory.CreateDirectory(AppPaths.ConfigDir);
         var o = new CuringMesOptions { DualSide = true, Side = "L" };
         o.Save();
@@ -255,6 +262,7 @@ public class CuringMesPosterTests
         // 单工位出站端到端：架 15（残留映射段 11-20:L 内）也按 Side=R 报
         // R 工位途程 + 主机台号（L 专用参数不上）
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         mes.EnqueueOk();
         mes.EnqueueOk();
@@ -282,6 +290,7 @@ public class CuringMesPosterTests
     public void BoardOut_Posts_Api0027_Seconds_Then_Api0030_CountsProduced()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         mes.EnqueueOk(); // 0027
         mes.EnqueueOk(); // 0030
@@ -316,6 +325,7 @@ public class CuringMesPosterTests
     public void BoardOut_TimeUnitMinutes_ConvertsSecondsToMinutes()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0027 = mes.Url;
         MesConfig.UrlApi0030 = mes.Url;
@@ -335,6 +345,7 @@ public class CuringMesPosterTests
     public void BoardOut_MesReject_DoesNotCount()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         mes.EnqueueOk();     // 0027 成功
         mes.EnqueueReject(); // 0030 被拒
@@ -353,6 +364,7 @@ public class CuringMesPosterTests
     public void WaitingGateLeave_ArriveMode_PostsOutWithZeroSeconds()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0027 = mes.Url;
         MesConfig.UrlApi0030 = mes.Url;
@@ -369,6 +381,7 @@ public class CuringMesPosterTests
     public void TerminatedLeave_PostsOutWithActualSeconds_WhenPostAbortOutOn()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0027 = mes.Url;
         MesConfig.UrlApi0030 = mes.Url;
@@ -391,6 +404,7 @@ public class CuringMesPosterTests
     public void TerminatedLeave_NoPost_WhenPostAbortOutOff()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0027 = mes.Url;
         MesConfig.UrlApi0030 = mes.Url;
@@ -410,6 +424,7 @@ public class CuringMesPosterTests
     public void AbortLeave_NoPost_WhenPostAbortOutOff()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0027 = mes.Url;
         MesConfig.UrlApi0030 = mes.Url;
@@ -429,6 +444,7 @@ public class CuringMesPosterTests
     public void SideL_UsesLeftSlotAndCountsLeft()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         mes.EnqueueOk();
         mes.EnqueueOk();
@@ -451,6 +467,7 @@ public class CuringMesPosterTests
     public void Disabled_SendsNothing()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0030 = mes.Url;
         MesConfig.UrlApi0027 = mes.Url;
@@ -468,6 +485,7 @@ public class CuringMesPosterTests
     public void EmptyUrl_SendsNothing()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         MesConfig.UrlApi0030 = ""; // 未配置
         var (poster, logs, _) = Make(new CuringMesOptions { Enabled = true });
 
@@ -484,6 +502,7 @@ public class CuringMesPosterTests
     public void UploadMaterial_Posts_Api0032_WithWorkOrderFields()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0032 = mes.Url;
         MesParamStore.PLANT = "PLANT-MEM";
@@ -505,6 +524,7 @@ public class CuringMesPosterTests
     public void UploadMaterial_EnableOff_SendsNothing()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0032 = mes.Url;
         var (poster, _, _) = Make(new CuringMesOptions { Enabled = true },
@@ -522,6 +542,7 @@ public class CuringMesPosterTests
     public void PostingChanged_FiresWithResultText()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0030 = mes.Url;
         var (poster, _, _) = Make(new CuringMesOptions { Enabled = true });
@@ -541,6 +562,7 @@ public class CuringMesPosterTests
     public void BoardIn_BcNoSourceBoard_Uses_Bound_ProductCodes()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0030 = mes.Url;
         var (poster, _, _) = Make(
@@ -562,6 +584,7 @@ public class CuringMesPosterTests
     public void BoardIn_BcNoSourceBoard_NoBindings_FallsBackToBatch()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         MesConfig.UrlApi0030 = mes.Url;
         var (poster, logs, _) = Make(
@@ -584,6 +607,7 @@ public class CuringMesPosterTests
     public void BoardOut_PostCureTimeFalse_Skips_Api0027()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         using var mes = new MesStubServer();
         mes.EnqueueOk(); // 仅 0030
         MesConfig.UrlApi0030 = mes.Url;

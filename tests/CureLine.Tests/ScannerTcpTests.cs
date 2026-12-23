@@ -291,6 +291,7 @@ public class ScannerTcpTests
     public void ScannerConfigVm_TcpSave_Roundtrip()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(5) 放行
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new ScannerConfigViewModel(fake)
@@ -321,6 +322,7 @@ public class ScannerTcpTests
     public void ScannerConfigVm_TcpSave_MissingIpBlocked()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的空 IP 校验路径
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new ScannerConfigViewModel(fake)
@@ -341,6 +343,7 @@ public class ScannerTcpTests
     public void ScannerConfigVm_TcpSave_BadPortBlocked()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的端口校验路径
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new ScannerConfigViewModel(fake)
@@ -363,6 +366,7 @@ public class ScannerTcpTests
     public void ScannerConfigVm_TcpSave_TriggerWithLineBreakBlocked()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的触发指令校验路径
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new ScannerConfigViewModel(fake)

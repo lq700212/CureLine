@@ -83,12 +83,14 @@ public partial class App : Application
         // Refresh 内部缓存未命中自会同步重查并给出失败原因）。
         warmup.Wait(2000);
         LicenseHost.Refresh();
-        if (!LicenseHost.IsProductionAllowed)
+        // V0.0.123：启动门禁加 CheckFeature(1=启动采集)——完整性/环境校验失败同样
+        // 视同未授权，经激活窗重试后仍不通过即退出（演示模式两者同源短路放行）。
+        if (!(LicenseHost.IsProductionAllowed && LicenseHost.CheckFeature(1)))
         {
             var licenseVm = new LicenseActivationViewModel("固化程控");
             new LicenseActivationWindow { DataContext = licenseVm }.ShowDialog();
             LicenseHost.Refresh();
-            if (!LicenseHost.IsProductionAllowed)
+            if (!(LicenseHost.IsProductionAllowed && LicenseHost.CheckFeature(1)))
             {
                 Shutdown();
                 return;
@@ -138,7 +140,9 @@ public partial class App : Application
         timer.Tick += (_, _) =>
         {
             LicenseHost.Refresh();
-            if (LicenseHost.IsProductionAllowed)
+            // 巡检同时复核 CheckFeature(2=周期巡检)：授权有效但完整性/运行环境异常
+            //（Release-guard 下被调试/清单被改）也按失效停机。
+            if (LicenseHost.IsProductionAllowed && LicenseHost.CheckFeature(2))
                 return;
             timer.Stop();
             MessageBox.Show(

@@ -337,6 +337,8 @@ public class CureStationViewModelTests
     [Fact]
     public async Task PointTableVm_TestAll_ReportsPerDeviceResult()
     {
+        using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(6) 放行
         var fake = new FakeCureDialogService();
         var vm = new CureStation.ViewModels.PointTableViewModel(fake);
         // 本机回环 + 端口 1（必然拒绝）+ 300ms 超时：两台测试亚秒级完成
@@ -1642,6 +1644,7 @@ public class CureStationViewModelTests
     public void MesPostConfigVm_Save_RoundTrip_WritesIniAndApplies()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(5) 放行
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new CureStation.ViewModels.MesPostConfigViewModel(fake);
@@ -1677,6 +1680,7 @@ public class CureStationViewModelTests
     public void MesPostConfigVm_BadUrl_BlocksSave()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的 URL 校验路径
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new CureStation.ViewModels.MesPostConfigViewModel(fake);

@@ -149,6 +149,7 @@ public class StationConfigTests
     public void GatewayConfigVm_Save_WritesOffsetsAndScan_AppliesInMemory()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(5) 放行
         Directory.CreateDirectory(Path.GetDirectoryName(AppPaths.ConfigIni)!);
         AppConfig.Load(scope.IniPath());
 
@@ -171,6 +172,7 @@ public class StationConfigTests
     public void GatewayConfigVm_Rename_Save_LandsAndApplies()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(5) 放行
         Directory.CreateDirectory(Path.GetDirectoryName(AppPaths.ConfigIni)!);
         AppConfig.Load(scope.IniPath());
 
@@ -192,6 +194,7 @@ public class StationConfigTests
     public void GatewayConfigVm_BadName_BlocksSave()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的名字校验路径
         Directory.CreateDirectory(Path.GetDirectoryName(AppPaths.ConfigIni)!);
         AppConfig.Load(scope.IniPath());
 
@@ -210,6 +213,7 @@ public class StationConfigTests
     public void GatewayConfigVm_BadOffsets_BlocksSave()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的偏移校验路径
         Directory.CreateDirectory(Path.GetDirectoryName(AppPaths.ConfigIni)!);
         // 先落缺省（模拟现场 ini 已有配置；kernel32 对不存在文件只回缺省不落盘）。
         // 注意 VM 读写走 AppPaths.ConfigIni（TestScope 隔离后的 config\config.ini），

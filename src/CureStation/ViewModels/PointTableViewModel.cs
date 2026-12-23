@@ -22,6 +22,7 @@
 using System.Collections.ObjectModel;
 using CureLine.Core.Comms;
 using CureLine.Core.Infrastructure;
+using CureLine.Core.Security;
 using CureLine.ViewModels;
 
 namespace CureStation.ViewModels;
@@ -603,6 +604,12 @@ public sealed class PointTableViewModel : ViewModelBase
     /// 先测再存的体验：IP 改了没保存也能测到新值），结果进列表 + 弹框。</summary>
     private async void TestConnection()
     {
+        // V0.0.123：诊断探针业务点授权校验（feature=6）——失败不发连接请求。
+        if (!LicenseHost.CheckFeature(6))
+        {
+            _dialogs.ShowMessage("授权校验未通过，无法测试连接", "测试连接");
+            return;
+        }
         SyncDeviceFromEditor();
         if (SelectedDevice == null)
         {
@@ -627,6 +634,12 @@ public sealed class PointTableViewModel : ViewModelBase
     /// 现场配完 10 台点一下，哪台没连上一眼定位（结果含设备名/IP/NG 原因）。</summary>
     private async void TestAll()
     {
+        // V0.0.123：诊断探针业务点授权校验（feature=6）——失败不发连接请求。
+        if (!LicenseHost.CheckFeature(6))
+        {
+            _dialogs.ShowMessage("授权校验未通过，无法测试连接", "测试全部");
+            return;
+        }
         if (Devices.Count == 0)
         {
             _dialogs.ShowMessage("先添加设备再测试。", "测试全部");

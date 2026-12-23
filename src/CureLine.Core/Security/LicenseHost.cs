@@ -15,12 +15,14 @@
 //       【演示模式为什么在宿主】：V2.10.10 原生授权核刻意移除了 LicenseBridges 的
 //       mock 放行开关（公开静态委托=任意代码可注入放行，属可利用面）；演示模式是
 //       本项目的联调口径，由宿主 IsSimulated 现读 config.ini [setting] Simulate=1
-//       并在 IsProductionAllowed/文案/Refresh 出口叠加，不传进原生核。
+//       并在 IsProductionAllowed/CheckFeature/文案/Refresh 出口叠加，不传进原生核。
+//       【禁止后门】：不得给本类加任何可注入放行委托/环境变量开关（CheckFeature 的
+//       演示短路只认 config.ini [setting] Simulate=1，与 IsProductionAllowed 同源）。
 // 怎么改：
 //   · 门禁判定/激活/防回拨/指纹/挑战值逻辑一律改原生核源码（native/KxSecurityNative
-//     由 scripts/build-native.ps1 构建）或子模块薄封装 LicenseGate.cs（子模块回归
-//     探针在它的 acceptance-test 技能里）；本文件只许加文案/接线，禁止 copy 判定
-//     逻辑——两处各抄一份必然漂移；
+//     由子模块 extern/kaleidoscope/Tools/build-native.ps1 构建）或子模块薄封装
+//     LicenseGate.cs（子模块回归探针在它的 acceptance-test 技能里）；本文件只许加
+//     文案/接线，禁止 copy 判定逻辑——两处各抄一份必然漂移；
 //   · 两个 App / 两个主窗 VM / 激活窗 VM / 签发工具都经本类 API，谁也不许直接
 //     `using Kaleidoscope.Security` 绕过（签发工具例外：它站在厂商端，只用编码）。
 //
@@ -41,8 +43,15 @@
 //   免激活；激活窗入口 UI 隐藏 + 命令双保险照旧由 UI 层控制。
 //
 // 【原生 DLL 依赖】KxSecurityNative.dll 必须与 exe 同目录（csproj Content 随
-//   $(Configuration) 从 native/KxSecurityNative/bin/<配置>/ 拷贝）；缺 DLL 时原生核
-//   加载失败 → 从严按未激活锁定（LoadError 进 LastReason），绝不异常放行。
+//   $(Configuration) 从子模块 extern/kaleidoscope/native/KxSecurityNative/bin/<配置>/
+//   拷贝；普通构建为 plain 版，发布包由 tools/build.ps1 -Pack 换为 -ReleaseGuard
+//   加固版并随包生成 integrity.dat）；缺 DLL 时原生核加载失败 → 从严按未激活锁定
+//   （LoadError 进 LastReason），绝不异常放行。
+//
+// 【完整性/环境校验（V0.0.123，子模块 V2.11.0 起）】Release 发布包的原生核启用
+//   -ReleaseGuard（反调试 + ECDSA 签名过的 integrity.dat 文件清单校验）：
+//   LicenseGate.Refresh 内自检（KxLicSelfCheck）不通过 → 强制判未激活并写 LastReason；
+//   业务点 CheckFeature 每次经原生核复核（5 分钟缓存，失败不粘滞），失败即拒绝继续。
 //
 // 【挑战值（era 派生，V4.4.362 沉库而来）】子模块的挑战值不再是"窗口随机"，而是
 //   按指纹+30 天档确定性派生：同一档内设备码恒定，"永久↔限时"换码直接粘贴新码
@@ -98,6 +107,17 @@ public static class LicenseHost
     public static bool IsProductionAllowed => IsSimulated || LicenseGate.IsProductionAllowed();
 
     /// <summary>
+    /// 业务点授权特性校验（featureId 语义：1=启动采集 2=周期巡检 3=上报发送
+    /// 4=导出记录 5=保存配置 6=诊断探针）。
+    /// 演示模式恒 true（与 IsProductionAllowed 同源短路，不调原生核）；
+    /// 其余走原生核 KxLicCheckFeature（含完整性/运行环境校验与防重放令牌）：
+    /// 未激活/过期/指纹不符/完整性与环境异常一律 false → 业务点必须拒绝继续。
+    /// 注意：本方法在后台线程也会被调（过账/导出），不碰 UI、无锁。
+    /// </summary>
+    public static bool CheckFeature(int featureId) =>
+        IsSimulated || LicenseGate.CheckFeature(featureId);
+
+    /// <summary>
     /// 演示模式是否放行（现读 config.ini [setting] Simulate=1，不缓存——配置窗热改后
     /// 下一拍刷新即生效）。V2.10.10 原生核已移除 mock 放行开关，改为宿主自行叠加：
     /// 激活窗 UI 隐藏/命令禁用/文案都看这里。
@@ -119,6 +139,8 @@ public static class LicenseHost
     /// 重算授权状态（启动门禁/激活成功后/每小时巡检的唯一入口——必须经本类，
     /// 因为宿主侧 StateChanged 边沿在本方法内差分产生；绕过本类直调子模块
     /// Refresh 会导致订阅方漏刷文案）。
+    /// V0.0.123 起子模块 Refresh 内含原生核自检（Release-guard 下反调试 +
+    /// integrity.dat 完整性校验），不通过会强制判未激活并写入 LastReason。
     /// </summary>
     public static void Refresh()
     {

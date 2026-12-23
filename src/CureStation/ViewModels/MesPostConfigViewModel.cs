@@ -14,6 +14,7 @@
 using CureLine.Core.Curing;
 using CureLine.Core.Infrastructure;
 using CureLine.Core.Mes;
+using CureLine.Core.Security;
 using CureLine.ViewModels;
 
 namespace CureStation.ViewModels;
@@ -131,6 +132,12 @@ public sealed class MesPostConfigViewModel : ViewModelBase
 
     private void Save()
     {
+        // V0.0.123：保存配置业务点授权校验（feature=5）——失败不落盘不关窗。
+        if (!LicenseHost.CheckFeature(5))
+        {
+            _dialogs.ShowMessage("授权校验未通过，无法保存配置", "保存失败");
+            return;
+        }
         var o = new CuringMesOptions
         {
             Enabled = EditEnabled,

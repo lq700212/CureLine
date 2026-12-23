@@ -15,6 +15,7 @@ using System.Diagnostics;
 using System.Text;
 using CureLine.Core.Data;
 using CureLine.Core.Infrastructure;
+using CureLine.Tests.Mocks;
 
 namespace CureLine.Tests;
 
@@ -262,6 +263,8 @@ public class TraceReportViewModelTests : IDisposable
     [Fact(DisplayName = "报表：导出 CSV 导当前筛选下的全部记录（含表头/中文不乱码）")]
     public void Export_WritesAllFilteredRowsWithHeader()
     {
+        using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(4) 放行
         var store = MakeStore();
         store.AddBound(1, 1, "SN-1", At(8, 0));
         store.AddBound(1, 1, "SN-2", At(8, 1));
@@ -290,6 +293,8 @@ public class TraceReportViewModelTests : IDisposable
     [Fact(DisplayName = "报表：导出也守时间顺序（起止写反不产生空文件）")]
     public void Export_ReversedRange_WritesNothing()
     {
+        using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(4)，锁真正的起止时间守门
         var store = MakeStore();
         store.AddBound(1, 1, "SN-1", At(8, 0));
 

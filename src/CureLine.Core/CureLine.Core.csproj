@@ -61,18 +61,19 @@
     <Using Include="System.Net.Http" />
   </ItemGroup>
 
-  <!--原生授权核 KxSecurityNative.dll（x64，kaleidoscope V2.10.10 授权核下沉原生）：KxNative
-      只从进程 BaseDirectory 加载它，exe/输出目录必须带（缺 DLL = 授权按未激活锁定）。
-      产物由 scripts/build-native.ps1 按 $(Configuration) 编出；BeforeTargets=Build 保证
-      每次构建前产物新鲜（源未变时脚本检 stamp 秒过），Content 再随构建拷进输出目录。-->
+  <!--原生授权核 KxSecurityNative.dll（x64，kaleidoscope V2.11.0 起源码/构建脚本/工具链已迁入子模块）：
+      KxNative 只从进程 BaseDirectory 加载它，exe/输出目录必须带（缺 DLL = 授权按未激活锁定）。
+      产物由子模块 Tools/build-native.ps1 按 $(Configuration) 编出（普通构建=plain，无 guard；
+      发布加固走子模块 Tools/harden-release.ps1）；BeforeTargets=Build 保证每次构建前产物新鲜
+      （源未变时脚本检 stamp 秒过），Content 再随构建拷进输出目录。-->
   <ItemGroup>
-    <Content Include="..\..\native\KxSecurityNative\bin\$(Configuration)\KxSecurityNative.dll" Link="KxSecurityNative.dll">
+    <Content Include="..\..\extern\kaleidoscope\native\KxSecurityNative\bin\$(Configuration)\KxSecurityNative.dll" Link="KxSecurityNative.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
 
   <Target Name="BuildNativeSecurity" BeforeTargets="Build">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\build-native.ps1&quot; -Configuration $(Configuration)" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\extern\kaleidoscope\Tools\build-native.ps1&quot; -Configuration $(Configuration)" />
   </Target>
 
 </Project>

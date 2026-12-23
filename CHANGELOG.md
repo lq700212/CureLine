@@ -2,6 +2,60 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.123（2026-12-23，子模块升 V2.11.0：Release 加固链沉淀进库 + 业务点功能授权校验）
+
+- **需求/背景**：此前防调试 / `integrity.dat` 校验链与 native 常量加固只在个别宿主各自实现，
+  库侧没有统一入口；用户拍板把加固脚本与 ReleaseGuard 链沉淀到 kaleidoscope 库仓库，
+  宿主只传目标目录 / 受保护文件清单 / 签名私钥即可一次加固，避免引用库的其他项目重复造轮子
+  且效果参差不齐。
+- **子模块升级（`extern/kaleidoscope` V2.10.12 → V2.11.0）**：
+  - native 授权核三件套（`KxSecurityNative.def` / `include/kx_license_api.h` / `src/kx_security.cpp`）
+    从宿主迁入库仓库 `native/KxSecurityNative/`；编译期 XOR 滚动密钥消除全部敏感明文常量
+    （`KxSecurityNative.dll` / `KxNative` / 注册表根 / 产品名 / WMI 类名 / 路径 / 错误文案），
+    状态机行为与设备码、激活码逐字节不变；合并 Aging 产品（`0x4154` / `AGING` / `AgingTestSystem`）。
+  - 新增库通用工具：`Tools/build-native.ps1`（Debug|Release，`-ReleaseGuard` 出 guard 版到
+    `bin\<Configuration>-guard`，`-OutDir` 指定落点，`-Force` 重编，plain 与 guard 产物分离）、
+    `Tools/make-integrity.ps1`（生成 / `-Verify` 校验 `integrity.dat` 清单与 ECDSA P-256 签名）、
+    `Tools/IntegritySigner/`（签发器，仅供工具链）、`Tools/harden-release.ps1`
+    （必填 `-TargetDir` / `-Files` / `-KeyFile`，一步完成 ReleaseGuard native 覆写 + 明文扫描 +
+    混淆指纹断言 + 自动补 `KxSecurityNative.dll` 进清单 + 生成并校验 `integrity.dat`）。
+  - 库验收 `run-smoke.ps1` **173 PASS / 0 FAIL / 3 SKIP**；`harden-release.ps1` 端到端实测
+    guard 生效（篡改受保护 DLL / 坏签名 / 缺清单均被 native 拦截）。
+- **宿主侧变更**：
+  - 删除宿主 `native/` 目录与 `scripts/build-native.ps1`；5 个 csproj（Core / CureStation /
+    CimGateway / Tests / DocShot）改引用子模块
+    `extern\kaleidoscope\native\KxSecurityNative\bin\$(Configuration)\KxSecurityNative.dll`
+    并调用子模块 `Tools\build-native.ps1`；旧 native 路径全仓清零。
+  - `LicenseHost.CheckFeature(int featureId)` 业务功能授权校验入口（演示模式 `Simulate=1`
+    短路放行；真实态转发 `LicenseGate.CheckFeature` 走原生核令牌校验；**不引入任何测试 /
+    可注入放行后门**）。业务落点：feature 1=启动采集（两程序启动门禁）、2=周期巡检（每小时巡检）、
+    3=上报发送（`CuringMesPoster.CanPost` 与 `MesPostingEngine.Post`）、4=导出记录
+    （`TraceReportViewModel.ExportCsv` 不弹保存框直接状态提示）、5=保存配置
+    （`GatewayConfigViewModel` / `MesPostConfigViewModel` / `ScannerConfigViewModel` 的 Save）、
+    6=诊断探针（`MesDebugViewModel.Upload`、`GatewayConfigViewModel` 测试连接 / 测试全部、
+    `PointTableViewModel` 测试连接 / 测试全部）。
+  - 程序②新增 3 条授权失败提示中文进 `LanguageService` 英文词典并纳入 `LanguageCoverageTests`。
+  - `tools/build.ps1`：步骤 2 改子模块 native 构建脚本与路径；步骤 8 混淆版冒烟与步骤 9 打包
+    均调用 `harden-release.ps1` 用 guard native 覆写 + 生成签名 `integrity.dat`（清单=
+    两程序 DLL + `CureLine.Core.dll` + `Kaleidoscope.dll` + `KxSecurityNative.dll`），断言 guard
+    native 与 plain 哈希不同、`integrity.dat` 存在且 `make-integrity.ps1 -Verify` PASS、清单含
+    受保护文件名；保密自检新增禁入 `*.pdb`；普通构建仍用 plain native（无需 integrity.dat），
+    只有 `-Pack` 链产出加固版。
+- **测试**：`TestScope` 新增 `EnableSimulatedMode()`（临时目录写 `[setting] Simulate=1`，
+  受影响业务点测试显式启用演示态，不默认开启以免改变模拟 UI 断言）；`LicenseTests` 增
+  CheckFeature 演示短路 / 未激活拒绝 / 已激活全通过与业务点拦截用例（保存 / 导出 / 上传 /
+  测试连接）；全量基线 **690/690**（Debug / Release 均全绿）。
+- **验证**：`dotnet build` 0 警告 0 错误；Debug / Release `dotnet test` 690/690；
+  `powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release -Pack`
+  9/9 步全链通过（guard native + `integrity.dat` 生成/校验 PASS、混淆版冒烟、打包自检
+  禁入 pdb）；产物 `out\CureLine_V0.0.123_20261223\`（两程序各 34 文件 / 无 pdb）：
+  `Kaleidoscope.dll` `558C50729CB9DF5A…`（库混淆版，两程序一致）、
+  `CureLine.Core.dll` `C3BAE6B5F36FEA38…`、
+  CureStation：`CureStation.dll` `50F7EC53F3362D18…`、`KxSecurityNative.dll`（guard）
+  `2F4A9453CF7A48B1…`、`integrity.dat` `FEF1FC8AD8F9C2A8…`；
+  CimGateway：`CimGateway.dll` `2CB679631B4D7831…`、`KxSecurityNative.dll`（guard）
+  `62787261FFF572B3…`、`integrity.dat` `CC2639A40D620F29…`。
+
 ## V0.0.122（2026-12-23，子模块升 V2.10.12：库 Release 构建自带 Obfuscar 自动混淆适配）
 
 - **需求/背景**：此前授权层混淆只在个别宿主（RFIDPostPro）的发布链里附带用 Obfuscar

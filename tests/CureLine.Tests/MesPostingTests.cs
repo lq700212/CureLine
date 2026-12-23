@@ -28,6 +28,7 @@ public class MesPostingTests : IDisposable
 
     public MesPostingTests()
     {
+        _scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(3) 放行
         // 端口随机 + 重试（与 MultiGatewayTests 同款，防并行撞端口）
         var mes = new HttpListener();
         for (int attempt = 0; ; attempt++)

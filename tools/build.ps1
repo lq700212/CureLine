@@ -16,27 +16,34 @@
 
     【它做什么（顺序固定，任何一步失败即中止）】
       1. 探测 VS MSBuild（子模块 net472 老式工程必须用 MSBuild，dotnet build 不支持）；
-      2. 按 -Configuration 构建原生授权核 KxSecurityNative.dll（scripts\build-native.ps1，
-         vswhere 定位 VS C++ 工具链）并构建子模块主库 Kaleidoscope（bin\<Debug|Release>\Kaleidoscope.dll）；
-         Release 下子模块构建自带 Obfuscar 2.2.50 自动混淆（V2.10.12 起，Kit 只混淆
-         Kaleidoscope.Security、保留 public API 名、加密字符串，工具缓存 Tools\obfuscar 已 gitignore）；
+      2. 按 -Configuration 构建原生授权核 KxSecurityNative.dll（V0.0.123 起真源在子模块
+         extern\kaleidoscope\native\KxSecurityNative，构建走子模块 Tools\build-native.ps1，
+         vswhere 定位 VS C++ 工具链；普通构建为 plain 版）并构建子模块主库 Kaleidoscope
+         （bin\<Debug|Release>\Kaleidoscope.dll）；Release 下子模块构建自带 Obfuscar 2.2.50
+         自动混淆（V2.10.12 起，Kit 只混淆 Kaleidoscope.Security、保留 public API 名、加密字符串，
+         工具缓存 Tools\obfuscar 已 gitignore）；
       3. 按 -Configuration 构建 Kaleidoscope.UI（net8.0-windows，dotnet build）；
       4. 按 -Configuration 构建主解决方案 CureLine.slnx；
       5. 默认跑全量测试（-SkipTests 可跳过；Release 打包不建议跳过）；
       6. Release 断言：所有产物里的 Kaleidoscope.dll 必须不含 KX_DEV_LICENSE（否则报错退出）、
          必须是库自动混淆版（KxSecurityNative.dll 明文消失且 LicenseGate/IsProductionAllowed 仍保留），
-         且两程序输出目录必须带原生授权核 KxSecurityNative.dll（与 native 构建产物哈希一致）；
+         且两程序输出目录必须带原生授权核 KxSecurityNative.dll（与子模块 plain 构建产物哈希一致）；
       7. -Pack 时用 ConfuserEx 混淆宿主托管程序集（CureStation.dll / CimGateway.dll /
          CureLine.Core.dll；配置见 tools\confuse_release.crproj：anti tamper + constants +
          ctrl flow + anti ildasm，rename 全局关闭以保 WPF 绑定/JSON/反射按名）；
          ConfuserEx 二进制不入库（tools\ConfuserEx 已 gitignore），缺失时自动按镜像下载；
       8. -Pack 时对混淆产物做启动冒烟（演示模式直达主窗，覆盖 WPF BAML + Core 装载），
-         冒烟失败即中止，不发未验证的包；
+         冒烟前对冒烟目录调用子模块 Tools\harden-release.ps1 完成发布加固：
+         ReleaseGuard 版原生核（反调试 + 完整性自校验）+ 签名 integrity.dat（覆盖受保护文件
+         哈希：三宿主/库 DLL + KxSecurityNative.dll），签名私钥 tools\LicenseIssuer\LicenseSignKey.dat
+         不入包；冒烟失败即中止，不发未验证的包；
       9. -Pack 时组装发布包 out\CureLine_V<版本>_<日期>\{CureStation,CimGateway}
          （白名单拷贝：exe/dll/json + runtimes + config.sample.ini；pdb/运行态/机密一律不带），
-         宿主 DLL 替换为混淆产物并逐字节比对断言，对包内 Kaleidoscope.dll 再做一次兜底断言
-         （无 KX_DEV_LICENSE + 库混淆版指纹），
-         并断言两程序目录都带了原生授权核 KxSecurityNative.dll（且与构建产物哈希一致）。
+         宿主 DLL 替换为混淆产物并逐字节比对断言，再对最终定稿的包目录调用
+         子模块 Tools\harden-release.ps1（guard native + 签名 integrity.dat），
+         断言包内 Kaleidoscope.dll 无 KX_DEV_LICENSE + 库混淆版指纹、
+         包内 KxSecurityNative.dll 非 plain（为 ReleaseGuard 版）、integrity.dat 验签与
+         全部条目哈希 PASS、清单覆盖四件受保护文件，并断言无 pdb / 私钥 / 授权状态。
 
 .PARAMETER Configuration
     Debug（默认，开发自测，子模块含开发授权兜底）或 Release（发布，兜底整段剔除）。
@@ -333,6 +340,23 @@ function Invoke-ObfuscatedSmoke {
         Copy-Item (Join-Path $outDir "$prog.dll") $dst -Force
         Copy-Item (Join-Path $outDir 'CureLine.Core.dll') $dst -Force
 
+        # 发布加固（V0.0.123）：冒烟目录必须落成最终交付形态（ReleaseGuard native + 签名
+        # integrity.dat）。此时受保护文件（三 DLL + native）已定稿，之后冒烟只读不改；
+        # config.ini 在受保护清单之外且已在此之前写好。
+        if (-not (Test-Path $licenseKey)) {
+            Fail "找不到签名私钥：$licenseKey（-Pack 加固生成 integrity.dat 必需；请确认 tools\LicenseIssuer\LicenseSignKey.dat 在位）"
+        }
+        $protectedFiles = "$prog.dll,CureLine.Core.dll,Kaleidoscope.dll"
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles -KeyFile $licenseKey -ForceNative
+        if ($LASTEXITCODE -ne 0) { Fail "发布加固失败（$prog 冒烟目录，exit=$LASTEXITCODE）" }
+        if (-not (Test-Path (Join-Path $dst 'integrity.dat'))) {
+            Fail "发布加固未产出 integrity.dat：$dst"
+        }
+        if ((Get-FileHash (Join-Path $dst 'KxSecurityNative.dll')).Hash -eq $nativeHash) {
+            Fail "冒烟目录 KxSecurityNative.dll 仍为 plain 版（ReleaseGuard 版未覆盖成功）：$dst"
+        }
+        Write-Ok "发布加固完成（$prog）：ReleaseGuard native + 签名 integrity.dat"
+
         $exe = Join-Path $dst "$prog.exe"
         Get-Process -Name $prog -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 300
@@ -398,12 +422,20 @@ Write-Ok $msbuild
 
 # ---------------------------------------------------------------- 2. 原生授权核 + 子模块主库
 Write-Step ("2/9 构建原生授权核 KxSecurityNative 与子模块 Kaleidoscope（" + $Configuration + "）")
-$nativeScript = Join-Path $repoRoot 'scripts\build-native.ps1'
+$nativeScript = Join-Path $repoRoot 'extern\kaleidoscope\Tools\build-native.ps1'
 & powershell -NoProfile -ExecutionPolicy Bypass -File $nativeScript -Configuration $Configuration -Force
 if ($LASTEXITCODE -ne 0) { Fail "原生授权核构建失败（exit=$LASTEXITCODE）" }
-$nativeDll = Join-Path $repoRoot ("native\KxSecurityNative\bin\$Configuration\KxSecurityNative.dll")
+$nativeDll = Join-Path $repoRoot ("extern\kaleidoscope\native\KxSecurityNative\bin\$Configuration\KxSecurityNative.dll")
 if (-not (Test-Path $nativeDll)) { Fail "原生授权核产物缺失：$nativeDll" }
 Write-Ok ("产出 " + $nativeDll)
+
+# 发布加固（V0.0.123）：Release 发布链在最终定稿目录调用子模块通用入口 harden-release.ps1。
+# 它按固定口径构建 ReleaseGuard 版 native（反调试 + integrity.dat 自校验）覆盖到目标目录、
+# 扫描 native 敏感明文、断言 Kaleidoscope.dll 混淆指纹，并对受保护文件生成 + 签名
+# integrity.dat 后复核；签名私钥只从 tools\LicenseIssuer 现取，绝不进任何输出目录。
+$hardenScript = Join-Path $repoRoot 'extern\kaleidoscope\Tools\harden-release.ps1'
+$makeIntegrityScript = Join-Path $repoRoot 'extern\kaleidoscope\Tools\make-integrity.ps1'
+$licenseKey = Join-Path $repoRoot 'tools\LicenseIssuer\LicenseSignKey.dat'
 
 $subProj = Join-Path $repoRoot 'extern\kaleidoscope\Kaleidoscope\Kaleidoscope.csproj'
 & $msbuild $subProj "/p:Configuration=$Configuration" /p:Platform=AnyCPU /t:Build /nologo /v:m
@@ -523,13 +555,38 @@ if ($Pack) {
             }
         }
 
-        # 原生授权核必带（V2.10.10 授权核下沉原生）：缺 DLL 现场授权按未激活锁死；且须与构建产物一致
-        if (-not (Test-Path (Join-Path $dst 'KxSecurityNative.dll'))) {
-            Fail ("发布包缺少原生授权核：" + $dst + "\KxSecurityNative.dll")
+        # 发布加固（V0.0.123）：包目录全部文件定稿（混淆 DLL 已替换）后，调用子模块通用入口
+        # 完成 ReleaseGuard native 覆盖 + integrity.dat 生成签名与复核。
+        # 【红线】integrity.dat 生成后受保护文件一个字节都不能再改；其后宿主侧断言只读。
+        if (-not (Test-Path $licenseKey)) {
+            Fail "找不到签名私钥：$licenseKey（-Pack 加固生成 integrity.dat 必需；私钥不入包）"
         }
-        if ((Get-FileHash (Join-Path $dst 'KxSecurityNative.dll')).Hash -ne $nativeHash) {
-            Fail ("发布包内 KxSecurityNative.dll 与 native 构建产物不一致：" + $dst)
+        $protectedFiles = "$prog.dll,CureLine.Core.dll,Kaleidoscope.dll"
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles -KeyFile $licenseKey -ForceNative
+        if ($LASTEXITCODE -ne 0) { Fail "发布包加固失败（$prog，exit=$LASTEXITCODE）" }
+
+        # 原生授权核必带（V0.0.123 起为 ReleaseGuard 加固版）：缺 DLL 现场授权按未激活锁死；
+        # 哈希不得等于 plain 构建产物（防加固覆盖被跳过/退回 plain 版）。
+        $packNative = Join-Path $dst 'KxSecurityNative.dll'
+        if (-not (Test-Path $packNative)) {
+            Fail ("发布包缺少原生授权核：" + $packNative)
         }
+        if ((Get-FileHash $packNative).Hash -eq $nativeHash) {
+            Fail ("发布包内 KxSecurityNative.dll 仍为 plain 版（ReleaseGuard 加固版未生效）：" + $dst)
+        }
+
+        # integrity.dat 存在性 + 独立复核（验签 + 全部条目哈希）+ 清单覆盖四件受保护文件
+        $packIntegrity = Join-Path $dst 'integrity.dat'
+        if (-not (Test-Path $packIntegrity)) { Fail ("发布包缺少完整性清单：" + $packIntegrity) }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $makeIntegrityScript -Verify -TargetDir $dst
+        if ($LASTEXITCODE -ne 0) { Fail "发布包 integrity.dat 复核失败（$prog，exit=$LASTEXITCODE）" }
+        $manifestText = [IO.File]::ReadAllText($packIntegrity, [Text.Encoding]::UTF8)
+        foreach ($pf in @("$prog.dll", 'CureLine.Core.dll', 'Kaleidoscope.dll', 'KxSecurityNative.dll')) {
+            if (-not $manifestText.Contains($pf)) {
+                Fail ("发布包 integrity.dat 受保护清单缺少 $pf：" + $packIntegrity)
+            }
+        }
+        Write-Ok "发布加固与 integrity.dat 复核通过（$prog）"
 
         # 包内 Kaleidoscope.dll 必须是库自动混淆版（防子模块被换回旧 plain 产物）
         $packKs = Join-Path $dst 'Kaleidoscope.dll'
@@ -550,11 +607,13 @@ if ($Pack) {
         Write-Ok ("$prog  " + $files.Count + " files, " + [Math]::Round($bytes / 1MB, 2) + " MB")
     }
 
-    # 保密自检：包里绝不能出现这些名字
+    # 保密自检：包里绝不能出现这些名字（pdb 调试符号同样禁止入包）
     $forbidden = @('hsl.dat', 'LicenseSignKey.dat', 'LicenseState.ini', 'config.ini')
     $leaks = Get-ChildItem $packRoot -Recurse -File | Where-Object { $forbidden -contains $_.Name }
     if ($leaks) { Fail ("发布包含禁止文件：" + (($leaks | ForEach-Object { $_.FullName }) -join ', ')) }
-    Write-Ok '保密自检通过（无 hsl.dat / 私钥 / 授权状态 / 运行态 config.ini）'
+    $pdbLeaks = Get-ChildItem $packRoot -Recurse -File -Filter '*.pdb'
+    if ($pdbLeaks) { Fail ("发布包含调试符号 pdb：" + (($pdbLeaks | ForEach-Object { $_.FullName }) -join ', ')) }
+    Write-Ok '保密自检通过（无 hsl.dat / 私钥 / 授权状态 / 运行态 config.ini / pdb）'
 
     Write-Host ''
     Write-Host ("发布包：" + $packRoot) -ForegroundColor Green

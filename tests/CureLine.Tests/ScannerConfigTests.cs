@@ -72,6 +72,7 @@ public class ScannerConfigTests
     public void ScannerConfigVm_Save_PersistsAndRequestsClose()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：业务点 CheckFeature(5) 放行
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new ScannerConfigViewModel(fake)
@@ -109,6 +110,7 @@ public class ScannerConfigTests
     public void ScannerConfigVm_EnabledWithoutPortTarget_Blocks()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的定位校验路径
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new ScannerConfigViewModel(fake)
@@ -130,6 +132,7 @@ public class ScannerConfigTests
     public void ScannerConfigVm_InvalidValues_Block()
     {
         using var scope = new TestScope();
+        scope.EnableSimulatedMode();   // V0.0.123：放行 CheckFeature(5)，锁真正的坏值校验路径
         EnsureConfigDir();
         var fake = new FakeCureDialogService();
         var vm = new ScannerConfigViewModel(fake)

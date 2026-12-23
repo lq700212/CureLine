@@ -15,6 +15,7 @@ using System.Collections.ObjectModel;
 using Newtonsoft.Json;
 using CureLine.Core.Infrastructure;
 using CureLine.Core.Mes;
+using CureLine.Core.Security;
 
 namespace CimGateway.ViewModels;
 
@@ -299,6 +300,12 @@ public class MesDebugViewModel : ViewModelBase
     /// <summary>手动上传（老项目 btnUpload_Click：先保存→后台 POST→回 UI 显示→非 1 弹报警）。</summary>
     private void Upload()
     {
+        // V0.0.123：诊断探针业务点授权校验（feature=6）——失败不发请求。
+        if (!LicenseHost.CheckFeature(6))
+        {
+            _dialogs.ShowMessage(Tr("授权校验未通过，无法上传"), TitleText, DialogImage.Warning);
+            return;
+        }
         SyncMemoryToStore();
         string url = MesConfig.GetUrl(_selectedApi);
         if (string.IsNullOrEmpty(url))

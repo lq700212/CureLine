@@ -24,6 +24,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using CureLine.Core.Data;
+using CureLine.Core.Security;
 using CureLine.ViewModels;
 
 namespace CureStation.ViewModels;
@@ -461,6 +462,12 @@ public sealed class TraceReportViewModel : ViewModelBase
     /// </summary>
     private void ExportCsv()
     {
+        // V0.0.123：导出记录业务点授权校验（feature=4）——失败不弹保存框、不写文件。
+        if (!LicenseHost.CheckFeature(4))
+        {
+            StatusText = "授权校验未通过，无法导出";
+            return;
+        }
         if (_askSavePath == null)
         {
             StatusText = "本窗不支持导出";

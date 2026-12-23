@@ -30,12 +30,14 @@
 //   PostingChanged 事件都在后台线程，UI 订阅方必须封送。每个后台任务最外层
 //   兜底 try-catch：过账任何异常都不许炸掉程控线程。
 //
-// 发送门槛（双保险）：总开关开 且 对应接口 URL 非空 才发——现场没配 MES
-//   时不产生网络请求；开关关时记一条日志即过（可追溯）。
+// 发送门槛（三道闸）：授权校验通过（CheckFeature(3=上报发送)）且 总开关开 且
+//   对应接口 URL 非空 才发——V0.0.123 起未授权/完整性异常不产生网络请求；
+//   任一不过记一条日志即过（可追溯）。
 // =========================================================================
 
 using Newtonsoft.Json;
 using CureLine.Core.Mes;
+using CureLine.Core.Security;
 
 namespace CureLine.Core.Curing;
 
@@ -341,9 +343,17 @@ public sealed class CuringMesPoster
 
     // ---------- 发送与结果（对齐老项目 CheckMESResponse 口径） ----------
 
-    /// <summary>发送门槛：开关开 + URL 非空。不过发时记原因日志（现场可追溯）。</summary>
+    /// <summary>
+    /// 发送门槛：授权校验通过（V0.0.123，feature=3 上报发送）+ 开关开 + URL 非空。
+    /// 不过发时记原因日志（现场可追溯）；授权失败一律拒绝继续，不发任何请求。
+    /// </summary>
     private bool CanPost(string url, string what)
     {
+        if (!LicenseHost.CheckFeature(3))
+        {
+            _log($"过账跳过（{what}）：授权校验未通过");
+            return false;
+        }
         if (!_options.Enabled)
         {
             _log($"过账跳过（{what}）：总开关未启用（过账配置窗开启）");

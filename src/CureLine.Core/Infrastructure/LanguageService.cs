@@ -272,6 +272,10 @@ public static class LanguageService
         ["范围0-99999"] = "Must be 0-99999",
         ["范围1-10000"] = "Must be 1-10000",
         ["范围1-1000"] = "Must be 1-1000",
+        // V0.0.123：业务点授权校验失败提示（网关配置窗保存/测试连接、MES 调试上传等）
+        ["授权校验未通过，无法保存配置"] = "License check failed. Cannot save settings",
+        ["授权校验未通过，无法上传"] = "License check failed. Cannot upload",
+        ["授权校验未通过，无法测试连接"] = "License check failed. Cannot test connection",
     };
 
     /// <summary>翻译。中文模式直接返回原文；英文模式查不到回退原文（老项目 Case Else 语义）。</summary>

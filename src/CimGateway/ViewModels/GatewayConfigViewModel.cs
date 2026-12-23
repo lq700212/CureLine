@@ -16,6 +16,7 @@ using System.Collections.ObjectModel;
 using CureLine.Core.Comms;
 using CureLine.Core.Infrastructure;
 using CureLine.Core.Mes;
+using CureLine.Core.Security;
 
 namespace CimGateway.ViewModels;
 
@@ -350,12 +351,23 @@ public class GatewayConfigViewModel : ViewModelBase
 
     private async Task TestStationAsync(int id)
     {
+        // V0.0.123：诊断探针业务点授权校验（feature=6）——失败不发连接请求。
+        if (!LicenseHost.CheckFeature(6))
+        {
+            _dialogs.ShowMessage(Tr("授权校验未通过，无法测试连接"), Tr("网关配置"), DialogImage.Warning);
+            return;
+        }
         StationConfig[] cs = GatherStations();
         await TestOneStationAsync(id, cs, Trigger0027()).ConfigureAwait(false);
     }
 
     private async Task TestAllStationsAsync()
     {
+        if (!LicenseHost.CheckFeature(6))
+        {
+            _dialogs.ShowMessage(Tr("授权校验未通过，无法测试连接"), Tr("网关配置"), DialogImage.Warning);
+            return;
+        }
         StationConfig[] cs = GatherStations();
         string trg = Trigger0027();
         foreach (StationRowViewModel row in Stations)
@@ -389,6 +401,12 @@ public class GatewayConfigViewModel : ViewModelBase
 
     private void Save()
     {
+        // V0.0.123：保存配置业务点授权校验（feature=5）——失败不落盘不关窗。
+        if (!LicenseHost.CheckFeature(5))
+        {
+            _dialogs.ShowMessage(Tr("授权校验未通过，无法保存配置"), Tr("网关配置"), DialogImage.Warning);
+            return;
+        }
         StationConfig[] stations = GatherStations();
         var errs = StationConfigValidator.ValidateStations(stations);
         errs.AddRange(ValidateApi());

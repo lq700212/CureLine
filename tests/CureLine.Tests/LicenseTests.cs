@@ -30,9 +30,13 @@
 
 using System.Security.Cryptography;
 using System.Text;
+using CimGateway.ViewModels;
+using CureLine.Core.Data;
 using CureLine.Core.Infrastructure;
 using CureLine.Core.Security;
+using CureLine.Tests.Mocks;
 using CureLine.ViewModels;
+using CureStation.ViewModels;
 using Kaleidoscope.Security;
 using LicenseState = Kaleidoscope.Security.LicenseState;
 
@@ -247,8 +251,76 @@ public class LicenseTests : IDisposable
     {
         Assert.Equal(LicenseState.NotActivated, RefreshState());
         Assert.False(LicenseHost.IsProductionAllowed);
+        // V0.0.123：业务点 CheckFeature 1~6 在未激活真实态一律拒绝
+        for (int feature = 1; feature <= 6; feature++)
+            Assert.False(LicenseHost.CheckFeature(feature), $"未激活 feature={feature} 必须拒绝");
         Assert.Equal("授权：未激活", LicenseHost.ShortStatusText());
         Assert.Equal("激活状态：未激活", LicenseHost.StateText());
+    }
+
+    [Fact(DisplayName = "演示模式 CheckFeature 1~6 短路放行，关闭后回真实判定")]
+    public void Gate_SimulateMode_CheckFeature_Bypasses()
+    {
+        // 演示模式与 IsProductionAllowed 同源短路（不调原生核、不依赖 integrity.dat）：
+        // 业务点 CheckFeature 全部放行；关闭后立即回到未激活真实判定（全部拒绝）。
+        IniFile.Write(AppPaths.ConfigIni, "setting", "Simulate", "1");
+        Assert.True(LicenseHost.IsSimulated);
+        for (int feature = 1; feature <= 6; feature++)
+            Assert.True(LicenseHost.CheckFeature(feature), $"演示模式 feature={feature} 必须放行");
+
+        IniFile.Write(AppPaths.ConfigIni, "setting", "Simulate", "0");
+        Assert.False(LicenseHost.IsSimulated);
+        for (int feature = 1; feature <= 6; feature++)
+            Assert.False(LicenseHost.CheckFeature(feature), $"关闭演示后 feature={feature} 必须拒绝");
+    }
+
+    [Fact(DisplayName = "未激活真实态：业务点授权校验失败被拦（保存/导出/上传/测试连接）")]
+    public void Gate_FeatureCheck_BlocksBusinessPoints()
+    {
+        // 无激活记录 + 非演示态（沙箱 config.ini 缺键）→ CheckFeature 全部拒绝。
+        // 断言各业务点真的在"干活之前"被拦下：不落盘、不弹保存框、不发连接。
+        Assert.Equal(LicenseState.NotActivated, RefreshState());
+
+        // ① 程序①过账配置保存（feature=5）
+        var cureDialogs = new FakeCureDialogService();
+        var mesPost = new MesPostConfigViewModel(cureDialogs);
+        mesPost.SaveCommand.Execute(null);
+        Assert.Contains(cureDialogs.Calls, c => c.Contains("授权校验未通过，无法保存配置"));
+
+        // ② 程序②网关配置保存（feature=5）
+        var gateDialogs = new FakeDialogService();
+        var gateway = new GatewayConfigViewModel(gateDialogs);
+        gateway.SaveCommand.Execute(null);
+        Assert.Contains(gateDialogs.Calls, c => c.Contains("授权校验未通过，无法保存配置"));
+
+        // ③ 程序①扫码枪配置保存（feature=5）——未写盘
+        var scannerDialogs = new FakeCureDialogService();
+        var scanner = new ScannerConfigViewModel(scannerDialogs);
+        scanner.SaveCommand.Execute(null);
+        Assert.Contains(scannerDialogs.Calls, c => c.Contains("授权校验未通过，无法保存配置"));
+
+        // ④ 固化追溯报表导出（feature=4）——不弹保存框、状态栏给提示
+        var db = new SqliteHelper(Path.Combine(_tmp, "feature_block.db3"));
+        db.EnsureDatabase();
+        var store = new SlotProductTraceStore(db);
+        store.EnsureSchema();
+        bool asked = false;
+        var report = new TraceReportViewModel(store, () => { asked = true; return null; });
+        report.ExportCommand.Execute(null);
+        Assert.False(asked);
+        Assert.Equal("授权校验未通过，无法导出", report.StatusText);
+
+        // ⑤ 程序② MES 调试上传（feature=6）
+        var debugDialogs = new FakeDialogService();
+        var debug = new MesDebugViewModel(debugDialogs);
+        debug.UploadCommand.Execute(null);
+        Assert.Contains(debugDialogs.Calls, c => c.Contains("授权校验未通过，无法上传"));
+
+        // ⑥ 程序①点表测试连接/测试全部（feature=6）
+        var pointDialogs = new FakeCureDialogService();
+        var point = new CureStation.ViewModels.PointTableViewModel(pointDialogs);
+        point.TestAllCommand.Execute(null);
+        Assert.Contains(pointDialogs.Calls, c => c.Contains("授权校验未通过，无法测试连接"));
     }
 
     [Fact(DisplayName = "演示模式（config.ini Simulate=1）免激活直接放行")]
@@ -368,6 +440,9 @@ public class LicenseTests : IDisposable
         Assert.Null(LicenseHost.TryActivate(code));   // 激活成功
         Assert.Equal(LicenseState.Permanent, LicenseHost.CurrentState);
         Assert.True(LicenseHost.IsProductionAllowed);
+        // V0.0.123：已激活真实态下业务点 CheckFeature 1~6 必须全部通过（原生核令牌链）
+        for (int feature = 1; feature <= 6; feature++)
+            Assert.True(LicenseHost.CheckFeature(feature), $"已激活 feature={feature} 必须通过");
         Assert.Equal("授权：永久", LicenseHost.ShortStatusText());
 
         // 模拟重启：Refresh 重读沙箱记录 → 依旧 Permanent（落盘恢复语义）

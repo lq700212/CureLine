@@ -26,6 +26,7 @@
 using Newtonsoft.Json;
 using CureLine.Core.Comms;
 using CureLine.Core.Infrastructure;
+using CureLine.Core.Security;
 
 namespace CureLine.Core.Mes.Posting;
 
@@ -587,6 +588,14 @@ public sealed class MesPostingEngine : IDisposable
 
     private void Post(string taskId, int stationIndex, string api, string url, string json)
     {
+        // V0.0.123：业务点授权校验（feature=3 上报发送）——失败不产生网络请求，
+        // 记日志并通知 UI 失败（与网络失败同链路，不抛异常不杀引擎线程）。
+        if (!LicenseHost.CheckFeature(3))
+        {
+            WriteLog($"{taskId} {api} 上报跳过：授权校验未通过");
+            Notify(taskId, stationIndex, api, false, "授权校验未通过");
+            return;
+        }
         var (ok, resp) = MesHttpClient.PostJsonAsync(url, json).GetAwaiter().GetResult();
         if (!ok)
         {

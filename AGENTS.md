@@ -20,11 +20,14 @@
   过账，原名 PlcMesBridge，V0.0.21 改名定名）+ `Tests` xUnit，见 `CureLine.slnx`；
   两程序可分机部署，拆分设计见 `docs/重构设计_20261028.md`）
 - 通讯子模块 **`extern/kaleidoscope`**（git submodule，net472，零改动直接引用，
-  详见"子模块"节；当前锁 **V2.10.12**）；机台 Modbus 通讯用其 `libs/HslCommunication.dll`
+  详见"子模块"节；当前锁 **V2.11.0**）；机台 Modbus 通讯用其 `libs/HslCommunication.dll`
   （12.6.0，公司已购，不从 NuGet 另引）；授权复用子模块 `HslAuthorization`（`hsl.dat`，
   见"机密红线"）；**软件授权核（V2.10.10 起）在原生 DLL `KxSecurityNative.dll`**
-  （源码 `native/KxSecurityNative/`，`scripts/build-native.ps1` 构建，必须与 exe 同目录）；
-  **V2.10.12 起子模块 Release 构建自动混淆 `Kaleidoscope.dll`**（Obfuscar，宿主免配）
+  （V2.11.0 起源码在子模块 `native/KxSecurityNative/`，由子模块 `Tools/build-native.ps1`
+  构建，必须与 exe 同目录）；**V2.10.12 起子模块 Release 构建自动混淆 `Kaleidoscope.dll`**
+  （Obfuscar，宿主免配）；**V2.11.0 起发布加固链（ReleaseGuard native + 签名
+  `integrity.dat` + 混淆指纹断言）沉淀在子模块 `Tools/harden-release.ps1` 等工具里**，
+  宿主 `-Pack` 直接调用
 - SQLite 用 NuGet **官方 `System.Data.SQLite.Core` 1.0.119**（注意：NuGet 上另有
   非官方 `System.Data.SQLite` 2.x 包，禁止引用）；JSON 用 `Newtonsoft.Json` 13.x
 - INI 走 kernel32 P/Invoke（`Infrastructure/IniFile`，读不到回填缺省的自愈语义）
@@ -75,21 +78,30 @@
   `HidePrivateApi/HideStrings=true` 重命名内部类型成员（`KxNative` 等）并加密字符串
   （`KxSecurityNative.dll`/注册表根/错误提示）。Debug 构建不混淆（可读 IL/pdb + 开发
   授权兜底）。宿主若还要藏 public 名仍可在自己发布链二次全量混淆（可叠加，已实测）。
-- **原生授权核 `KxSecurityNative.dll`（V2.10.10 起，致命依赖）**：
+- **原生授权核 `KxSecurityNative.dll`（V2.10.10 起，致命依赖；V2.11.0 起真源与加固工具入子模块）**：
   - 子模块 V2.10.10 起 `LicenseGate` 退为 P/Invoke 薄封装（`KxNative.cs`），验签/指纹/
     五态状态机/防回拨水位全在 x64 原生 `KxSecurityNative.dll`（`/MT`，`.def` 序号
     NONAME 导出；`KxNative` 从进程 BaseDirectory 加载）。**缺 DLL = 加载失败按未激活
     锁定**，绝不异常放行；发布包/部署目录必须与 exe 同目录带它。
-  - 源码在 `native/KxSecurityNative/`（`KxSecurityNative.def` / `include/kx_license_api.h` /
-    `src/kx_security.cpp`，与 kaleidoscope V2.10.10 同源原生核）；由
-    `scripts/build-native.ps1 -Configuration Debug|Release` 构建（vswhere 定位 VS C++ 工具链，
-    产物 `native/KxSecurityNative/bin/{Debug|Release}/KxSecurityNative.dll`，源哈希 stamp 增量，
-    `-Force` 强制重编）。`-ReleaseGuard` 为可选档（定义 `KX_RELEASE_GUARD` = 反调试 +
-    `integrity.dat` 清单校验，需配套签名链）；CureLine 无签名链，发布**默认 plain**。
+  - 源码在子模块 `extern/kaleidoscope/native/KxSecurityNative/`（`KxSecurityNative.def` /
+    `include/kx_license_api.h` / `src/kx_security.cpp`）；由子模块
+    `Tools/build-native.ps1 -Configuration Debug|Release` 构建（vswhere 定位 VS C++ 工具链，
+    plain 产物 `bin/{Debug|Release}/KxSecurityNative.dll`，源哈希 stamp 增量，`-Force` 强制重编）。
+    V2.11.0 起 native 敏感常量全部编译期 XOR 滚动密钥去明文（无 `KxSecurityNative.dll`/
+    `KxNative`/注册表根等明文串），并合并 Aging 产品（`0x4154`）。`-ReleaseGuard` 定义
+    `KX_RELEASE_GUARD`（反调试 + 签名 `integrity.dat` 清单校验，产物分离到
+    `bin/{Debug|Release}-guard`）；**CureLine 发布链使用 guard 版**（`tools/build.ps1`
+    冒烟与打包均调子模块 `Tools/harden-release.ps1`；普通 `dotnet build` 仍用 plain 版，
+    无需 `integrity.dat`，测试在 plain 下跑）。
   - 引用授权核的 5 个 csproj（Core / CureStation / CimGateway / Tests / DocShot）用
-    `<Content>` 按 `$(Configuration)` 把 native DLL 拷进输出目录，并带
-    `BuildNativeSecurity` 目标（`BeforeTargets="Build"` 自动调构建脚本）；
-    `tools/build.ps1` 另断言两程序输出目录 / 发布包内 native DLL 存在且哈希一致。
+    `<Content>` 按 `$(Configuration)` 把子模块 plain native DLL 拷进输出目录，并带
+    `BuildNativeSecurity` 目标（`BeforeTargets="Build"` 自动调子模块 `Tools/build-native.ps1`）；
+    `tools/build.ps1` 另断言两程序输出目录 / 发布包内 native DLL 存在且与本次构建产物一致。
+  - 库通用加固工具（V2.11.0）：`Tools/build-native.ps1` / `Tools/make-integrity.ps1`
+    （生成/`-Verify` 校验 `integrity.dat` 清单 + ECDSA P-256 签名）/ `Tools/IntegritySigner/` /
+    `Tools/harden-release.ps1`（必填 `-TargetDir`/`-Files`/`-KeyFile`，自动补
+    `KxSecurityNative.dll` 进清单，一步完成 guard native 覆写 + 明文扫描 + 混淆指纹断言 +
+    生成并校验 `integrity.dat`；`-Files` 为逗号/分号分隔的受保护文件名）。
   **发布唯一入口**=`tools/build.ps1 -Configuration Release -Pack`（见构建段）。
   若将来引用失效，备选才是按 kaleidoscope AGENTS 迁移方案给它加
   `net8.0-windows` 多目标——那是跨仓库大动作，需用户明确批准。
@@ -165,7 +177,7 @@
 5. **SQL 一律参数化**：禁止字符串拼接 SQL（老项目残留的拼接只允许在
    `CureRecordStore` 内的固定语句，新增查询必须 `@参数`）。
 6. **改动后必须构建 + 测试全绿**：`dotnet build` 0 警告 0 错误，
-   `dotnet test` 688/688（V0.0.117 全量；V0.0.34~96 各轮增量明细见各版本
+   `dotnet test` 690/690（V0.0.117 全量；V0.0.34~96 各轮增量明细见各版本
    CHANGELOG——基线此后只增不减，V0.0.62 授权真源收口 kaleidoscope：删
    宿主授权注入类语义用例 −21，重写编解码/era/门禁接线 +13，补真私钥
    激活链 +3，净减 5；V0.0.63 光栅报警链 +8，V0.0.64 总线时序契约+光栅
@@ -185,7 +197,10 @@
    （1440 分钟）+1，全量基线按实测 688 记；V0.0.121 子模块升 V2.10.10 授权核
    下沉原生 DLL（LicenseTests 适配新 API/演示宿主化，用例数不变），全量基线仍按
    实测 688 记；V0.0.122 子模块升 V2.10.12 库 Release 自动混淆（宿主构建链加
-   混淆指纹断言，用例数不变），全量基线仍按实测 688 记）；禁止交付编译不过/测试不过的代码。
+   混淆指纹断言，用例数不变），全量基线仍按实测 688 记；V0.0.123 子模块升 V2.11.0
+   加固链沉淀 + 业务点 CheckFeature（LicenseTests 增演示短路与业务点拦截 2 例、
+   现有未激活/已激活用例补 feature 断言，净增 2 至 690），全量基线按实测 690 记）；
+   禁止交付编译不过/测试不过的代码。
 7. **机密红线**：`hsl.dat`（HSL 授权）只放 exe 同目录，已 ignore，
    **不得入库、不得外泄、不得写进任何文档**；源码禁止出现授权码明文。
    **`LicenseSignKey.dat`（软件激活签名私钥）** 只留厂商签发工具目录，已
@@ -345,12 +360,12 @@
 | `src/CureStation/ViewModels/CuringPolicyViewModel.cs` | 策略窗编排：预置库（IsPreset）/套用目标可选/三拦截/先改副本/「自定义」恒存在（防删+自愈）/改名跟随/可视化预览数据（`SlotPreviewItem` 四档色键）/生效中徽标（`ActiveName`） |
 | `src/CureStation/ViewModels/IoTestViewModel.cs` + `IoTestWindow.*` | IO 通讯测试窗：点表驱动仓位卡网格（DI 只读灯/DO 点击钮）+ 一键遍历跑马灯 + 共享总线（关窗 Detach） |
 | **Core 共享（软件授权家族，V0.0.62 起真源收口 kaleidoscope）** | |
-| `src/CureLine.Core/Security/LicenseHost.cs` | **授权唯一接线层**（宿主对 kaleidoscope `Kaleidoscope.Security` 薄封装的桥）：`Setup()` 幂等注入两覆盖点（产品 ID=`ProductCureLine` 0x434C / 注册表根=`Software\CureLine\License`）+ **演示模式自管**（`IsSimulated` 现读 `config.ini` `[setting] Simulate=1`；`Refresh` 演示态短路不调原生核；`IsProductionAllowed` = `IsSimulated \|\| LicenseGate.IsProductionAllowed()`；演示态 `TryActivate` 返回 null——V2.10.10 原生核已移除 mock 放行开关）+ 顶栏/激活窗文案转发（StateText/ShortStatusText/DetailText 保留本项目口径，含演示分支）+ `StateChanged` 边沿事件（子模块无事件，`Refresh` 差分产生）+ `TryActivate`（era 档内挑战收口 + 补发边沿）；业务层只许调 `LicenseHost`，勿直碰子模块静态类 |
+| `src/CureLine.Core/Security/LicenseHost.cs` | **授权唯一接线层**（宿主对 kaleidoscope `Kaleidoscope.Security` 薄封装的桥）：`Setup()` 幂等注入两覆盖点（产品 ID=`ProductCureLine` 0x434C / 注册表根=`Software\CureLine\License`）+ **演示模式自管**（`IsSimulated` 现读 `config.ini` `[setting] Simulate=1`；`Refresh` 演示态短路不调原生核；`IsProductionAllowed` = `IsSimulated \|\| LicenseGate.IsProductionAllowed()`；演示态 `TryActivate` 返回 null——V2.10.10 原生核已移除 mock 放行开关）+ 顶栏/激活窗文案转发（StateText/ShortStatusText/DetailText 保留本项目口径，含演示分支）+ `StateChanged` 边沿事件（子模块无事件，`Refresh` 差分产生）+ `TryActivate`（era 档内挑战收口 + 补发边沿）+ **V0.0.123 `CheckFeature(int)` 业务功能授权校验**（演示态短路 true；真实态转发 `LicenseGate.CheckFeature` 走原生核 HMAC 令牌；feature 1=启动采集 2=周期巡检 3=上报发送 4=导出记录 5=保存配置 6=诊断探针；**严禁加任何可注入放行后门**）；业务层只许调 `LicenseHost`，勿直碰子模块静态类 |
 | `src/CureLine.Core/Security/IdleLogoutMonitor.cs` | 登录空闲超时监视（V0.0.93）：活动打点+超时判定纯逻辑（假时钟可测）；打点在程序① MainWindow ctor `InputManager.PreProcessInput`，驱动在主窗刷新拍，登出收口 `MainViewModel.OnIdleLogout`（静默+日志）；上限=ini `[setting] AutoLogoutMinutes` 缺省 15、0=不启用 |
-| `extern/kaleidoscope/Kaleidoscope/Security/`（子模块真源，V2.10.10） | 授权薄封装（**勿私改，跨仓库改动需用户批准**）：`KxNative`（加载同目录 `KxSecurityNative.dll`，按序号取导出）+ `LicenseGate`（P/Invoke 薄封装，原 public API + `CheckFeature`；门禁判定/验签/指纹/五态状态机/防回拨（ini `WaterMark` + 注册表 + `max(BuiltOn, exe 时间)` 下限）全在 native 核；Debug 开发兜底 `KX_DEV_LICENSE` 仍在 `#if DEBUG` 内）+ `LicenseCodec`（产品常量/设备码前缀，完整托管编解码移至 `LicenseCodec.Full.cs` 供测试/签发源码链接）+ `LicenseBridges`（仅留 SQLite 水位桥签名，native 不消费；mock 开关已移除）；`LicenseStateIni.cs` 已随 native 化删除 |
-| `native/KxSecurityNative/` + `scripts/build-native.ps1` | **原生授权核真源与构建（V0.0.121 / 子模块 V2.10.10）**：`KxSecurityNative.def` + `include/kx_license_api.h` + `src/kx_security.cpp`（x64 `/MT`，`.def` 序号 NONAME 导出，含状态文件 `MainSetting\LicenseState.ini` 的 UTF-8 ini 读写与水位）；`build-native.ps1` 用 vswhere 定位 VS C++ 工具链构建到 `bin/{Debug|Release}/KxSecurityNative.dll`（源哈希 stamp 增量，`-Force` 强制；`-ReleaseGuard` 可选启用反调试 + integrity.dat，CureLine 发布不启用）；5 个 csproj 的 `BuildNativeSecurity` 目标与 `Content` 拷入输出目录 |
+| `extern/kaleidoscope/Kaleidoscope/Security/`（子模块真源，V2.10.10） | 授权薄封装（**勿私改，跨仓库改动需用户批准**）：`KxNative`（加载同目录 `KxSecurityNative.dll`，按序号取导出）+ `LicenseGate`（P/Invoke 薄封装，原 public API + `CheckFeature`；门禁判定/验签/指纹/五态状态机/防回拨（ini `WaterMark` + 注册表 + `max(BuiltOn, exe 时间)` 下限）全在 native 核；`Refresh` 先调 `SelfCheck` 完整性自检，失败强制未激活；Debug 开发兜底 `KX_DEV_LICENSE` 仍在 `#if DEBUG` 内）+ `LicenseCodec`（产品常量/设备码前缀，完整托管编解码移至 `LicenseCodec.Full.cs` 供测试/签发源码链接）+ `LicenseBridges`（仅留 SQLite 水位桥签名，native 不消费；mock 开关已移除）；`LicenseStateIni.cs` 已随 native 化删除 |
+| `extern/kaleidoscope/native/KxSecurityNative/` + `extern/kaleidoscope/Tools/` | **原生授权核真源与加固工具（V2.11.0 起在子模块，V0.0.121 曾暂落宿主后迁回；宿主不再保留 `native/` 与 `scripts/build-native.ps1`）**：`KxSecurityNative.def` + `include/kx_license_api.h` + `src/kx_security.cpp`（x64 `/MT`，`.def` 序号 NONAME 导出，含状态文件 `MainSetting\LicenseState.ini` 的 UTF-8 ini 读写与水位；敏感常量全部编译期 XOR 去明文；含 CureLine/HJVision/Aging 三个产品）；子模块 `Tools/build-native.ps1` 构建到 `bin/{Debug|Release}`（plain）与 `bin/{Debug|Release}-guard`（`-ReleaseGuard` 反调试 + `integrity.dat` 清单校验，`-OutDir` 可指定落点）；`Tools/make-integrity.ps1` 生成/校验签名清单；`Tools/IntegritySigner/` 签发器；`Tools/harden-release.ps1` 宿主发版加固唯一入口（guard native 覆写 + 明文扫描 + 库混淆断言 + 生成并校验 `integrity.dat`）；5 个 csproj 的 `BuildNativeSecurity` 目标与 `Content` 拷入子模块 plain 产物到输出目录 |
 | `src/CureLine.Core/ViewModels/LicenseActivationViewModel.cs` + 两程序 `LicenseActivationWindow.*` | 激活窗 VM（设备码/状态/原因/激活码输入/命令）+ 两程序各自 XAML（文案产品名不同；V0.0.94 参照 HJVision SoftActivation 重做：424 窄卡+状态胶囊四档（`StatusKind`/`StatusShort` 派生）+悬浮胶囊标题卡+foot 条；程序②主题字典 Warn 三键随此补齐）；演示模式隐藏入口并禁用命令 |
-| `src/CureStation/App.xaml.cs` / `src/CimGateway/App.xaml.cs` | 启动门禁（`LicenseHost.Setup`→`Refresh`，未授权弹窗，关闭即退出；`ShutdownMode=OnExplicitShutdown` 到主窗建好恢复）+ 每小时巡检 |
+| `src/CureStation/App.xaml.cs` / `src/CimGateway/App.xaml.cs` | 启动门禁（`LicenseHost.Setup`→`Refresh`，`IsProductionAllowed && CheckFeature(1)`，未授权弹窗，关闭即退出；`ShutdownMode=OnExplicitShutdown` 到主窗建好恢复）+ 每小时巡检（`IsProductionAllowed && CheckFeature(2)`，失效即退） |
 | `tools/LicenseIssuer/` | **厂商签发工具**（.NET 8 WPF，不随客户版分发；V0.0.121 起源码链接子模块 `Security/LicenseCodec.Full.cs` 真源，不再引用 `Kaleidoscope.dll`、不需要 native DLL）：GUI 粘贴设备码签发 + `--generate`/`--issue 设备码 P\|T 天数` 命令行；按设备码前缀自动识别产品。私钥 `LicenseSignKey.dat` 已 ignore，禁止入库/外发 |
 | **Core 共享（业务既有）** | |
 | `src/CureLine.Core/Services/LocalLogService.cs` | 本机操作日志落盘（截 50 字写文件，全量上界面；进程内最近 300 条缓存供日志窗开窗预填） |
@@ -361,7 +376,7 @@
 | `src/CureLine.Core/Mes/Posting/` | **整线过账配置驱动引擎（V0.0.115）**：`MesPostingProfile`（三层模型 Defaults/Tasks/Items + 校验器）/ `MesPostingProfileStore`（`config\mes_posting.json` 缺件生成预置、坏件备份 .bad 自愈）/ `MesPostingPreset`（本项目 6 条网线 12 工站、按 xls K 列真源 + 示例地址 R50001 起）/ `MesPostingEngine`（后台轮询 `Switch/SwitchStop` → 逐项取值 7 源 → 按接口组包 POST → `ApiDone`/`TaskTriggered` 观测）。入口接线在 `CimGateway/ViewModels/MainWindowViewModel.InitPosting`（随 InitMulti/RestartConnections 重建）；**换项目只改 JSON**，引擎无项目常量 |
 | `src/CureLine.Core/Data/CureRecordStore.cs` | `cure_record` 表 CRUD（V0.0.32 由 PLCtable 改名，项目未上线无兼容包袱）+ `ComputeStats` 纯统计 |
 | `src/CureLine.Core/Infrastructure/` | INI/SQLite/路径/语言/启动配置/机台连接配置（`StationConfig.cs`：StationConfigStore/Validator） |
-| `tests/CureLine.Tests/` | 688 用例 xUnit（`Mocks/`：本地桩 MES / 网关标准报文 / Fake 对话框两套 / 静态快照隔离 / `ScriptedPointBus` 状态机桩，加用例直接复用；`LicenseTests` 16 例锁 kaleidoscope 接线与双产品授权（门禁/激活链走测试输出目录带入的真 `KxSecurityNative.dll`；编解码走源码链接 `LicenseCodec.Full.cs`；演示用例临时写隔离 `config.ini`）——有厂商私钥环境自动加跑真码激活链 3 例，无钥自动跳过；`SlotBindingTests` 30 例锁扫码上料三段式 + 防呆 + 放回三道闸；`SlotProductTraceStoreTests` 25 例 +
+| `tests/CureLine.Tests/` | 690 用例 xUnit（`Mocks/`：本地桩 MES / 网关标准报文 / Fake 对话框两套 / 静态快照隔离 `TestScope`（V0.0.123 加 `EnableSimulatedMode()` 给业务点测试显式开演示态）/ `ScriptedPointBus` 状态机桩，加用例直接复用；`LicenseTests` 18 例锁 kaleidoscope 接线与双产品授权（门禁/激活链走测试输出目录带入的真 `KxSecurityNative.dll`；编解码走源码链接 `LicenseCodec.Full.cs`；演示用例临时写隔离 `config.ini`；V0.0.123 增 `CheckFeature` 演示短路与业务点拦截）——有厂商私钥环境自动加跑真码激活链 3 例，无钥自动跳过；`SlotBindingTests` 30 例锁扫码上料三段式 + 防呆 + 放回三道闸；`SlotProductTraceStoreTests` 25 例 +
    `TraceReportViewModelTests` 11 例锁追溯库、SN 模糊/通配符转义与报表窗；`ScannerConfigTests` 8 例锁扫码枪配置窗校验/预置/落盘；`KaleidoscopeUiContractTests` 锁子模块 WPF 样式键契约） |
 | `docs/重构设计_20261028.md` | 两程序拆分施工图（边界/点表布局规律/Phase 划分/风险） |
 | `tools/confuse_release.crproj` | **发版混淆配置（V0.0.118；V0.0.122 起只管宿主三 DLL）**：ConfuserEx 四件套（anti tamper/constants/ctrl flow/anti ildasm，`renamer` 故意关闭——WPF 绑定/Newtonsoft.Json/反射按名）；模块=CureStation.dll/CimGateway.dll/CureLine.Core.dll（apphost exe 原样）；子模块 `Kaleidoscope.dll` 自 V2.10.12 起由库 Release 构建自动 Obfuscar 混淆（不在此重复列）；由 `tools/build.ps1 -Pack` 自动执行（stage 铺 .NET 8 运行时作 probe），产物 `tools/ConfuserEx/out/`（工具与中间目录已 gitignore，缺失自动镜像下载） |
@@ -370,12 +385,14 @@
 ## 构建与验证命令
 
 ```powershell
-# ★ 一键全链（V0.0.111 起推荐；发布唯一入口）：
-#   原生授权核 KxSecurityNative 按配置构建 → 子模块按配置构建（Release 自动 Obfuscar 混淆 Kaleidoscope.Security）→
+# ★ 一键全链（V0.0.111 起推荐；发布唯一入口；V0.0.123 起接入 ReleaseGuard + integrity.dat）：
+#   子模块原生授权核 KxSecurityNative 按配置构建（plain，宿主测试用）→ 子模块按配置构建（Release 自动 Obfuscar 混淆 Kaleidoscope.Security）→
 #   Kaleidoscope.UI → 主方案 → 全量测试 →
 #   Release 无兜底+库混淆断言（KX_DEV_LICENSE 必须为 0、Kaleidoscope.dll 无 KxSecurityNative.dll/KxNative 明文且公开名保留，
 #   且两程序目录带 KxSecurityNative.dll 哈希一致）→（-Pack）ConfuserEx 混淆宿主 DLL →
-#   混淆版启动冒烟 → 组装 out 发布包（包内宿主 DLL=混淆产物 + native 授权核哈希断言 + 库混淆断言）
+#   混淆版启动冒烟（harden-release：guard native 覆写 + 生成签名 integrity.dat，验证启动通过）→
+#   组装 out 发布包（包内宿主 DLL=混淆产物 + harden-release 加固（guard native + integrity.dat + 校验 PASS）+
+#   库混淆断言，禁入 pdb）
 powershell -ExecutionPolicy Bypass -File tools\build.ps1                              # Debug 自测
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release -Pack  # 正式发版（自动混淆）
 #   -SkipTests 可跳过测试（仅临时确认能编译）；-Version 可指定包名版本（缺省读 CHANGELOG）
@@ -388,15 +405,17 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
 
 # 全量构建（0 警告 0 错误）
 dotnet build CureLine.slnx --nologo
-# 全量测试（688/688 全绿，串行，约 30s；含本地 HttpListener 桩 MES 端到端
+# 全量测试（690/690 全绿，串行，约 30s；含本地 HttpListener 桩 MES 端到端
 #   + 模拟链路 VM 全链路用例：按钮→注入→扫触发→POST 内置桩→回写→观测
-#   + 授权 16 例——其中真私钥激活链 3 例依赖 tools/LicenseIssuer 私钥，
+#   + 授权 18 例——其中真私钥激活链 3 例依赖 tools/LicenseIssuer 私钥，
 #   无钥环境自动跳过；Release 配置同样全绿，测试项目随 $(Configuration)
 #   引用子模块同配置产物并通过 BuildNativeSecurity/Content 自动带入同配置
-#   KxSecurityNative.dll，Debug-only 兜底设置在 LicenseTests 里用 #if DEBUG 收口）
+#   KxSecurityNative.dll（plain，普通测试无需 integrity.dat），Debug-only 兜底设置
+#   在 LicenseTests 里用 #if DEBUG 收口）
 dotnet test tests/CureLine.Tests/CureLine.Tests.csproj --nologo
-# 原生授权核单独构建（授权相关改动后；csproj 的 BuildNativeSecurity 目标会自动调它）
-powershell -ExecutionPolicy Bypass -File scripts\build-native.ps1 -Configuration Debug
+# 原生授权核单独构建（授权相关改动后；csproj 的 BuildNativeSecurity 目标会自动调它；
+#   真源在子模块 Tools\build-native.ps1，加 -ReleaseGuard 可单独出 guard 版）
+powershell -ExecutionPolicy Bypass -File extern\kaleidoscope\Tools\build-native.ps1 -Configuration Debug
 # 厂商签发工具（授权相关改动后同步构建；源码链接 LicenseCodec.Full.cs，不依赖 Kaleidoscope.dll；
 #   私钥 LicenseSignKey.dat 不进仓库）
 dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --nologo
@@ -415,6 +434,10 @@ dotnet build tools/LicenseIssuer/LicenseIssuer.csproj --nologo
 #   + Release 的 Kaleidoscope.dll 必须是库自动混淆版：LicenseGate/IsProductionAllowed 公开名在、
 #     KxSecurityNative.dll 与 KxNative（ASCII+UTF-16LE 双偏移）明文消失
 #     （tools/build.ps1 Test-ObfuscatedSecurity，第 6/9 步已内置）
+#   + V0.0.123 起冒烟目录与发布包均经 harden-release 加固：KxSecurityNative.dll 为 guard 版
+#     （与 plain 哈希不同）、integrity.dat 存在且 make-integrity.ps1 -Verify PASS、
+#     清单含两程序 DLL + CureLine.Core.dll + Kaleidoscope.dll + KxSecurityNative.dll、包内无 pdb
+#     （tools/build.ps1 第 8/9 步已内置）
 ```
 
 ## 已知坑（复刻 heritage，改前必读代码注释）
@@ -1091,9 +1114,29 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   真私钥激活链 3 例依赖 `tools\LicenseIssuer\LicenseSignKey.dat`（缺失自动跳过），
   注入类语义锁定在 kaleidoscope 回归探针回归；测试不得碰真机注册表测试键之外的宿主
   水位；`KxSecurityNative.dll` 缺失时按未激活锁定属预期（排障先看测试输出目录是否
-  带该 DLL）。
+  带该 DLL）；**V0.0.123 起业务点调 `LicenseHost.CheckFeature`，给业务点的测试用
+  `TestScope.EnableSimulatedMode()`（临时目录写 `[setting] Simulate=1`）显式开演示态，
+  不默认开启（Simulate 会改变部分 VM 模拟按钮/自动连接/HintText 断言）**；
+  ⑪ **业务功能授权校验（V0.0.123，feature 1~6）**：唯一入口=`LicenseHost.CheckFeature(int)`
+  （`IsSimulated \|\| LicenseGate.CheckFeature(featureId)`——演示态短路不碰原生核，
+  真实态走原生核 `KxLicCheckFeature`：`GuardOk(false)` 完整性/调试器门控 + 状态放行 +
+  HMAC-SHA256 令牌核验）；落点=feature 1 启动采集（两程序 `App` 启动门禁，与
+  `IsProductionAllowed` 复合判定）/ 2 周期巡检（每小时巡检失效即退）/ 3 上报发送
+  （`CuringMesPoster.CanPost`、`MesPostingEngine.Post`，失败记日志/Notify 跳过不发送）/
+  4 导出记录（`TraceReportViewModel.ExportCsv` 失败置状态栏提示不弹保存框）/
+  5 保存配置（`GatewayConfigViewModel`/`MesPostConfigViewModel`/`ScannerConfigViewModel`
+  的 Save；`PointTableViewModel.Save` 未接）/ 6 诊断探针（`MesDebugViewModel.Upload`、
+  `GatewayConfigViewModel` 测试连接/测试全部、`PointTableViewModel` 测试连接/测试全部）；
+  失败一律"拒绝继续 + 可见提示"，不改状态机/业务数据；**红线：不得在宿主生产代码新增
+  公开可注入授权放行委托/测试后门**（测试只走 `Simulate=1` 或真私钥激活链）。
+  发布加固（V2.11.0 起）：`tools/build.ps1` 冒烟与打包调子模块 `harden-release.ps1`，
+  部署目录/包内 native 为 guard 版 + 签名 `integrity.dat`；guard 下 `Refresh` 先
+  `SelfCheck` 完整性自检，失败强制未激活，`CheckFeature` 的 `GuardOk(false)` 失败返回
+  `KXLIC_ERR_INTEGRITY`(-6)；**`integrity.dat` 必须基于最终定稿文件生成后不得再改受保护
+  文件**（否则验签/哈希失败）；普通 `dotnet build`/`dotnet test` 仍用 plain native 无需该文件。
 - **发布包子模块配置口径（V0.0.111 起，唯一真源=5 个引用 Kaleidoscope 的 csproj HintPath；
-  V0.0.121 起另加原生授权核断言；V0.0.122 起另加库自动混淆断言）**：
+  V0.0.121 起另加原生授权核断言；V0.0.122 起另加库自动混淆断言；
+  V0.0.123 起 native 真源迁入子模块并接入 ReleaseGuard + `integrity.dat` 发布加固链）**：
   ① 现象（V0.0.110 发布包实测）：宿主全部工程 HintPath 硬编码 `bin\Debug`，
   于是 `dotnet build -c Release` 也把 Debug 版 `Kaleidoscope.dll` 拷进
   `bin\Release\net8.0-windows\`——包内该 DLL 二进制实测 `KX_DEV_LICENSE=2`，
@@ -1107,22 +1150,31 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   `LicenseCodec.Full.cs`；③ 验证方法
   （脚本已内置）：读 DLL 字节按 UTF-16LE 双奇偶偏移解串搜 `KX_DEV_LICENSE`
   ——Release 必须 0，Debug 大于 0 属预期；另断言两程序输出目录与发布包内
-  `KxSecurityNative.dll` 存在且与 `native\KxSecurityNative\bin\Release\` 产物哈希一致；
-  自 V0.0.122 起另断言 Release 三处 `Kaleidoscope.dll`（子模块 bin、两程序输出、
-  发布包内）通过 `Test-ObfuscatedSecurity`：公开名 `LicenseGate`/`IsProductionAllowed`
-  在且 `KxSecurityNative.dll`/`KxNative`（ASCII+UTF-16LE 双偏移）明文消失（库 V2.10.12
-  起 Release 自动 Obfuscar 混淆的指纹；Debug 明文属预期仅 INFO 提示）；
+  `KxSecurityNative.dll` 存在且与子模块 `native\KxSecurityNative\bin\Release\` plain 产物
+  哈希一致（V0.0.123 起真源迁子模块）；自 V0.0.122 起另断言 Release 三处
+  `Kaleidoscope.dll`（子模块 bin、两程序输出、发布包内）通过 `Test-ObfuscatedSecurity`：
+  公开名 `LicenseGate`/`IsProductionAllowed` 在且 `KxSecurityNative.dll`/`KxNative`
+  （ASCII+UTF-16LE 双偏移）明文消失（库 V2.10.12 起 Release 自动 Obfuscar 混淆的指纹；
+  Debug 明文属预期仅 INFO 提示）；**V0.0.123 起**冒烟目录（步骤 8）与发布包（步骤 9）
+  均调子模块 `harden-release.ps1 -TargetDir <目录> -Files <两程序 DLL,CureLine.Core.dll,Kaleidoscope.dll>
+  -KeyFile tools\LicenseIssuer\LicenseSignKey.dat -ForceNative`（自动补 `KxSecurityNative.dll`）：
+  覆写 ReleaseGuard native 并断言与 plain 哈希不同、扫描 native 无敏感明文、断言
+  混淆指纹、生成签名 `integrity.dat`、再以 `make-integrity.ps1 -Verify` 复核 PASS，并断言
+  清单含四个受保护文件名；发布包保密自检另禁入 `*.pdb`；
   ④ 代价与纪律：Release 构建依赖
-  原生授权核与子模块 `bin\Release` 存在且新鲜（子模块 Release 混淆需 Obfuscar 工具，
+  子模块原生授权核与子模块 `bin\Release` 存在且新鲜（子模块 Release 混淆需 Obfuscar 工具，
   缺时自动下载到子模块 `Tools\obfuscar\`，需联网或预放缓存 + 本机 .NET Framework 4.7.2
   引用程序集），**发布一律走
-  `tools/build.ps1 -Configuration Release -Pack`**（原生授权核按配置构建→子模块
-  按配置建并自动混淆→UI 库→主方案→测试→无兜底/native 哈希/库混淆断言→ConfuserEx 混淆→混淆版
-  冒烟→打包，打包自检再断言 native DLL 哈希与库混淆指纹），禁止手工拼包；⑤ 测试项目同样跟随配置——
+  `tools/build.ps1 -Configuration Release -Pack`**（子模块原生授权核 plain 构建→子模块
+  按配置建并自动混淆→UI 库→主方案→测试→无兜底/native 哈希/库混淆断言→ConfuserEx 混淆→
+  混淆版加固冒烟→打包加固并自检 guard native/`integrity.dat`/库混淆指纹），禁止手工拼包；
+  `integrity.dat` 包含 base64 签名，由 `LicenseSignKey.dat` 私钥经 `IntegritySigner` 生成，
+  **私钥永不进包、永不入库**；生成 `integrity.dat` 后不得再改动受保护文件（改文件须重跑
+  harden-release 重新生成）；⑤ 测试项目同样跟随配置——
   `LicenseTests` 里设置 `LicenseGate.EnvKeyDebugLicenseOff` 的两处必须包在
   `#if DEBUG`（Release 子模块无该常量、无兜底可关），测试工程由 csproj
-  `BuildNativeSecurity`/`Content` 自动带入同配置 `KxSecurityNative.dll`，
-  `dotnet test -c Release` 688/688 已实测全绿（V0.0.121，V0.0.122 复测全绿）。
+  `BuildNativeSecurity`/`Content` 自动带入同配置 plain `KxSecurityNative.dll`，
+  `dotnet test -c Release` **690/690** 已实测全绿（V0.0.121 起 688，V0.0.123 起 690）。
 - **模态弹窗"切后台再切回自动找回"护栏（V0.0.88 建，V0.0.92 用户实测加固，
   全在 `Core/Infrastructure/ModalForegroundGuard` 一处）**：① 现象=主界面开着
   ShowDialog 弹窗时把软件切到后台（Win+D 等）再切回，前台落到被模态禁用的

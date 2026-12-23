@@ -87,6 +87,15 @@ public sealed class TestScope : IDisposable
         MesLogger.ClearForTests();
     }
 
+    /// <summary>
+    /// 显式启用演示模式（写临时 config.ini [setting] Simulate=1）。
+    /// V0.0.123 起业务点调 LicenseHost.CheckFeature；测试域未激活的真实判定恒拒绝，
+    /// 需要走业务点的用例用本方法放行（与生产演示模式同一短路口径，不引入测试后门）。
+    /// 不默认开启：Simulate=1 会改变部分 VM 的自动连接/模拟按钮/HintText 断言。
+    /// </summary>
+    public void EnableSimulatedMode() =>
+        IniFile.Write(AppPaths.ConfigIni, "setting", "Simulate", "1");
+
     /// <summary>临时 ini 全路径（文件名自取，缺省 c.ini）。</summary>
     public string IniPath(string name = "c.ini") => Path.Combine(TempDir, name);
 

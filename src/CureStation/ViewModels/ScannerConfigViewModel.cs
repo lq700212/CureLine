@@ -20,6 +20,7 @@ using System.IO.Ports;
 using System.Text.RegularExpressions;
 using System.Collections.ObjectModel;
 using CureLine.Core.Comms;
+using CureLine.Core.Security;
 using CureLine.ViewModels;
 
 namespace CureStation.ViewModels;
@@ -259,6 +260,12 @@ public sealed class ScannerConfigViewModel : ViewModelBase
     /// </summary>
     private void Save()
     {
+        // V0.0.123：保存配置业务点授权校验（feature=5）——失败不落盘不关窗。
+        if (!LicenseHost.CheckFeature(5))
+        {
+            _dialogs.ShowMessage("授权校验未通过，无法保存配置", "保存失败");
+            return;
+        }
         var errors = new List<string>();
         bool useTcp = EditUseTcp;
 
