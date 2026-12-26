@@ -328,6 +328,7 @@ public class LicenseTests : IDisposable
     {
         // V2.10.10 原生核移除了公开 mock 委托，演示模式改为宿主层现读 config.ini
         // [setting] Simulate=1：Refresh 短路不跑原生核，放行/文案全部走演示分支。
+        // [setting] Simulate=1：Refresh 短路不跑原生核，放行/文案全部走演示分支。
         IniFile.Write(AppPaths.ConfigIni, "setting", "Simulate", "1");
         Assert.True(LicenseHost.IsSimulated);
         LicenseHost.Refresh();
@@ -561,5 +562,83 @@ public class LicenseTests : IDisposable
             LicenseActivationViewModel.ResolveStatusKind("激活状态：演示模式（免激活）"));
         Assert.Equal("演示模式",
             LicenseActivationViewModel.ResolveStatusShort("激活状态：演示模式（免激活）"));
+    }
+
+    // ========================================================================
+    // 放行票据（V0.0.128 加固补强①：主判定令牌化，双向核销）
+    // --------------------------------------------------------------------
+    // 要锁的行为：
+    //   ① 未激活 → 票据签发直接失败（native 侧不放行就没有票据）；
+    //   ② 伪造的票据（自己编的字节）核销必须失败；
+    //   ③ 合法票据核销成功，但**同一张票据不能核销两次**（防重放）；
+    //   ④ 票据与 nonce 一一绑定：换 nonce 用旧票据必须失败。
+    // 这些是 native 内部行为（密钥域 + 账本都在 native 内存里），托管侧只能
+    // 通过公开 API 观察结果——所以用例走 LicenseGate 的真实 native 链路。
+    // ========================================================================
+
+    [Fact(DisplayName = "放行票据：未激活时签发失败（拿不到票据就没有放行）")]
+    public void Grant_Unactivated_IssueFails()
+    {
+        // 无激活记录 + 非演示态 → native 判定不放行 → 票据签发必须失败。
+        Assert.Equal(LicenseState.NotActivated, RefreshState());
+        Assert.False(LicenseHost.IsProductionAllowed);
+        Assert.False(LicenseGate.TryIssueGrant(out ulong nonce, out byte[] token));
+        Assert.Equal(0UL, nonce);
+        Assert.Null(token);
+    }
+
+    [Fact(DisplayName = "放行票据：伪造票据核销必失败（不能凭空造一张放行凭证）")]
+    public void Grant_ForgedToken_VerifyFails()
+    {
+        // 未激活态：签发必然失败（拿不到合法票据）——攻击者无从拿到真票据。
+        Assert.False(LicenseGate.TryIssueGrant(out ulong nonce, out byte[] token));
+
+        // 即便攻击者自己编一张票据，核销也必须失败（HMAC 不匹配 + 账本里没有该 nonce）。
+        byte[] forged = new byte[16];
+        for (int i = 0; i < forged.Length; i++) forged[i] = (byte)(0xA5 ^ i);
+        Assert.False(LicenseGate.VerifyGrant(nonce, forged));
+
+        // 换一个 nonce 也不行（票据与 nonce 一一绑定）。
+        Assert.False(LicenseGate.VerifyGrant(nonce + 1, forged));
+    }
+
+    [Fact(DisplayName = "放行票据闭环：已激活可签发+核销，同一张票据不能重放（私钥缺失则静默跳过）")]
+    public void Grant_Activated_IssueVerifyAndNoReplay()
+    {
+        string? key = VendorSigner();
+        if (key == null) return;   // 无厂商私钥环境：语义锁在 kaleidoscope 探针，本用例跳过断言
+
+        // 先激活成永久授权（真码，走完整验签链）。
+        (string fp8, string ch8) = LocalDeviceParts();
+        string? code = VendorSignCode(key, LicenseCodec.ProductCureLine, fp8, ch8,
+            LicenseCodec.TypePermanent, 0);
+        Assert.NotNull(code);
+        Assert.Null(LicenseHost.TryActivate(code!));
+        Assert.Equal(LicenseState.Permanent, RefreshState());
+
+        // ① 签发 → 核销成功（放行闭环成立）
+        Assert.True(LicenseGate.TryIssueGrant(out ulong nonce, out byte[] token));
+        Assert.NotNull(token);
+        Assert.Equal(16, token!.Length);
+        Assert.True(LicenseGate.VerifyGrant(nonce, token));
+
+        // ② 同一张票据**不能重放**（native 账本已消费 → 第二次核销必失败）。
+        //    这是"内存 hook 返回 true 无效"的关键：伪造/重放的票据都过不了 native。
+        Assert.False(LicenseGate.VerifyGrant(nonce, token));
+
+        // ③ 新票据换 nonce 可继续用（一次性只针对单张票据，不锁死整个通道）。
+        Assert.True(LicenseGate.TryIssueGrant(out ulong nonce2, out byte[] token2));
+        Assert.NotEqual(nonce, nonce2);
+        Assert.True(LicenseGate.VerifyGrant(nonce2, token2!));
+
+        // ④ 拿 ② 的票据配 ③ 的 nonce → 必须失败（票据与 nonce 一一绑定）。
+        Assert.False(LicenseGate.VerifyGrant(nonce2, token!));
+
+        // ⑤ 已激活态主判定放行（走签发+核销闭环后为 true）。
+        Assert.True(LicenseHost.IsProductionAllowed);
+
+        // 收尾：清掉激活记录（避免污染后续用例的沙箱状态）。
+        LicenseHost.ClearActivation();
+        Assert.Equal(LicenseState.NotActivated, RefreshState());
     }
 }

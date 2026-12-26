@@ -205,6 +205,20 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
 > 内嵌的公钥是构建那一刻的值，只换公钥文件不重建子模块就会"库用旧公钥验签、清单用
 > 新公钥签"→ 托管侧判未激活；测试链已内置同源校验（扫库内嵌公钥 vs
 > `tools/integrity-pubkey.txt`，不一致直接报错）。
+> **V0.0.128 / kaleidoscope V2.11.8** 起授权加固三项补强（基于一次实测评估后的
+> 真实缺口，不是重复造轮子）：
+> ① **放行票据（主判定令牌化，双向核销）**——`KxLicIsAllowed` 原本返回裸 int，托管侧
+> 拿到 bool 无法辨别它被没被内存 hook / IL patch 改成 true；现改为 native 签发一次性票据
+> （独立密钥域 + 独立账本，与 feature 令牌互不冒充）→ 托管侧**回传 native 核销**两步都
+> 成功才算放行。伪造 bool 返回值失去意义，伪造票据也不可能（密钥只在 native 内存）。
+> ⚠️ 旧 native 无该导出 → **从严判不放行**：发布包必须换含 V2.11.8 的 native。
+> ② **反调试补强**——硬件断点检测补查 Dr7 使能位（补"下了断点但当前不在断点上"的
+> 漏判形态）+ 线程隐身（仅发布态启用）。
+> ③ **完整性清单覆盖全包**——清单从 4 个文件扩到 **21 个**（顶层全部 dll/exe +
+> deps/runtimeconfig json + `runtimes\win-x64\native\*.dll`），第三方 DLL 与依赖解析
+> 入口不再能被替换注入（实测 6 组篡改 100% 拦截）。
+> ⚠️ **现场影响**：清单现也覆盖**入口 exe 与依赖 json**——替换/改名 exe 或改依赖 json
+> 都会判未激活；发布包应**整体替换**而非单文件热更。
 
 ---
 

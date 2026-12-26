@@ -165,6 +165,54 @@ function Test-CleanOfDevLicense([string]$path) {
     return $true
 }
 
+# ---------------------------------------------------------------- 受保护文件集（全包覆盖）
+<#
+    V0.0.128 加固补强③：完整性清单原来只锁 4 个文件（两个程序 DLL + Core + Kaleidoscope +
+    native），第三方 DLL（Newtonsoft.Json / HslCommunication / System.Data.SQLite / NModbus…）
+    与 deps.json / runtimeconfig.json 不在清单内 → 攻击者替换这些文件即可注入代码或改
+    依赖解析，绕过整套清单校验。本函数把清单扩到"包内会被加载/执行的全部文件"。
+
+    【纳入范围】（按现场实际加载面）
+      · 顶层全部 *.dll（含第三方）与 *.exe（apphost）
+      · *.deps.json / *.runtimeconfig.json（.NET 依赖解析入口：改了就能换程序集来源）
+      · runtimes\win-x64\native\*.dll（Windows 实际加载的原生库，如 SQLite.Interop.dll）
+    【排除范围】（刻意不纳入，理由逐条）
+      · runtimes 下非 win-x64 目录（linux/osx/unix/win-x86/win/lib）：本机不加载，
+        纳入只会让清单膨胀且每次校验多读几十 MB
+      · config\config.ini、log\、DataBase\、MainSetting\ 等运行时产物：内容随运行变化，
+        纳入必然误报（每次校验都失败）
+      · integrity.dat 自身（签名覆盖自身不可能）、*.pdb、config.sample.ini（不被加载）
+
+    【为什么 native 侧不会因此变慢】native 的 CheckIntegrityFresh 每条清单都读文件算
+    SHA256（~20MB/次，缓存 15~60 秒）；托管侧 VerifyFast 只校 native 自身哈希（高频路径
+    不受影响），VerifyFull 走全量（Refresh 时调用，低频）。清单变大对性能的影响可接受。
+
+    【副作用·必须知道】清单一旦覆盖 exe 与 deps.json，**启动入口 exe 也在签名范围内**：
+    任何人替换/改名 exe 都会导致清单校验失败 → 软件判未激活。这是预期行为（发布包
+    应当整体替换，不是单文件热更）。
+#>
+function Get-ProtectedFileList([string]$dir) {
+    if (-not (Test-Path -LiteralPath $dir)) { Fail "受保护文件集：目录不存在 $dir" }
+    $names = New-Object System.Collections.Generic.List[string]
+    # 顶层：所有 dll / exe / deps.json / runtimeconfig.json
+    foreach ($f in (Get-ChildItem -LiteralPath $dir -File | Sort-Object Name)) {
+        if ($f.Extension -ieq '.dll' -or $f.Extension -ieq '.exe') {
+            $names.Add($f.Name)
+        } elseif ($f.Name -like '*.deps.json' -or $f.Name -like '*.runtimeconfig.json') {
+            $names.Add($f.Name)
+        }
+    }
+    # runtimes\win-x64\native\*.dll：Windows 实际加载的原生库（SQLite.Interop.dll 等）
+    $nativeRt = Join-Path $dir 'runtimes\win-x64\native'
+    if (Test-Path -LiteralPath $nativeRt) {
+        foreach ($f in (Get-ChildItem -LiteralPath $nativeRt -File -Filter '*.dll' | Sort-Object Name)) {
+            $names.Add('runtimes\win-x64\native\' + $f.Name)
+        }
+    }
+    if ($names.Count -lt 4) { Fail ("受保护文件集异常：$dir 只找到 " + $names.Count + " 个文件（预期 ≥4）") }
+    return $names
+}
+
 # ---------------------------------------------------------------- 库自动混淆探测
 <#
     判据（V0.0.122 / 子模块 kaleidoscope V2.10.12 起，库 Release 构建自带 Obfuscar 混淆）：
@@ -367,7 +415,9 @@ function Invoke-ObfuscatedSmoke {
         if (-not (Test-Path $integrityKey)) {
             Fail "找不到完整性签名私钥：$integrityKey（-Pack 加固生成 integrity.dat 必需；请确认 tools\LicenseIssuer\tools/IntegrityKey 在位）"
         }
-        $protectedFiles = "$prog.dll,CureLine.Core.dll,Kaleidoscope.dll"
+        # 【V0.0.128 加固补强③】清单覆盖全包（顶层全部 dll/exe + deps/runtimeconfig json
+        # + runtimes\win-x64\native\*.dll）——第三方 DLL 与依赖解析入口不再能被替换注入。
+        $protectedFiles = (Get-ProtectedFileList $dst) -join ','
         # 【V0.0.127】完整性签名私钥与激活码私钥分离（V2.11.4 起子模块口径）；
         # header/公钥/VERSION 行按本项目口径传入——native 期望值与清单实际值同源。
         & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles `
@@ -380,7 +430,8 @@ function Invoke-ObfuscatedSmoke {
         if ((Get-FileHash (Join-Path $dst 'KxSecurityNative.dll')).Hash -eq $nativeHash) {
             Fail "冒烟目录 KxSecurityNative.dll 仍为 plain 版（ReleaseGuard 版未覆盖成功）：$dst"
         }
-        Write-Ok "发布加固完成（$prog）：ReleaseGuard native + 签名 integrity.dat"
+        Write-Ok ("发布加固完成（$prog）：ReleaseGuard native + 签名 integrity.dat（受保护 " +
+                  (Get-ProtectedFileList $dst).Count + " 个文件）")
 
         $exe = Join-Path $dst "$prog.exe"
         Get-Process -Name $prog -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -650,7 +701,8 @@ if ($Pack) {
         if (-not (Test-Path $integrityKey)) {
             Fail "找不到完整性签名私钥：$integrityKey（-Pack 加固生成 integrity.dat 必需；私钥不入包）"
         }
-        $protectedFiles = "$prog.dll,CureLine.Core.dll,Kaleidoscope.dll"
+        # 【V0.0.128 加固补强③】清单覆盖全包（与冒烟目录同口径：Get-ProtectedFileList）。
+        $protectedFiles = (Get-ProtectedFileList $dst) -join ','
         # 【V0.0.127】完整性签名私钥与激活码私钥分离 + 按项目隔离的 header/公钥。
         & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles `
             -KeyFile $integrityKey -Header $integrityHeader -PubKeyB64 $integrityPubKey `
@@ -682,10 +734,18 @@ if ($Pack) {
         if (-not $manifestText.Contains("VERSION " + $versionTriple)) {
             Fail ("发布包 integrity.dat 缺 VERSION 行或版本不符（期望 " + $versionTriple + "）：" + $packIntegrity)
         }
-        foreach ($pf in @("$prog.dll", 'CureLine.Core.dll', 'Kaleidoscope.dll', 'KxSecurityNative.dll')) {
-            if (-not $manifestText.Contains($pf)) {
-                Fail ("发布包 integrity.dat 受保护清单缺少 $pf：" + $packIntegrity)
+        # 【V0.0.128 加固补强③】清单必须**逐个**覆盖包内每个应受保护文件——
+        # 只断言"含某几个"等于留缺口：少锁一个第三方 DLL，攻击者就能换它注入代码。
+        foreach ($pf in (Get-ProtectedFileList $dst)) {
+            if (-not $manifestText.Contains("  " + $pf)) {
+                Fail ("发布包 integrity.dat 受保护清单缺少 " + $pf + "：" + $packIntegrity)
             }
+        }
+        $expectedCount = (Get-ProtectedFileList $dst).Count
+        $actualCount = ([regex]::Matches($manifestText, '(?m)^[0-9a-fA-F]{64}  ')).Count
+        if ($actualCount -ne $expectedCount) {
+            Fail ("发布包 integrity.dat 条目数与应受保护文件数不一致（清单 " + $actualCount +
+                  " / 期望 " + $expectedCount + "）：" + $packIntegrity)
         }
         Write-Ok "发布加固与 integrity.dat 复核通过（$prog）"
 

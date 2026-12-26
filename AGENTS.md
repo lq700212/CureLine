@@ -120,6 +120,23 @@
     `tools/build.ps1` 四处同源（子模块构建注入 → guard native 构建注入 → 清单写
     `VERSION` 行 → 复核），测试工程 csproj 的 `AfterBuild` 自动重签测试目录清单
     （`tools/gen_test_integrity.ps1`）。⚠️ 换钥后现场必须**整包替换**（新程序验旧包清单失败）。
+    **V2.11.8（V0.0.128 宿主适配）**：① **放行票据（主判定令牌化，双向核销）**——
+    native 新增导出 31/32（`KxLicIssueGrant`/`KxLicVerifyGrant`，**独立密钥域 +
+    独立账本**，与 feature 令牌互不冒充）；`LicenseGate.IsProductionAllowed()` 改为
+    "签发→回传 native 核销"两步都成功才 true —— **伪造 bool 返回值失去意义**
+    （拿不到 native 签发的票据），伪造票据也不可能（密钥只在 native 内存）。
+    新增公开 API `LicenseGate.TryIssueGrant`/`VerifyGrant` 供宿主与回归探针驱动。
+    ⚠️ **旧 native 无序号 31/32 → 判不放行（从严）**：发布包必须换含 V2.11.8 的 native。
+    ② **反调试补强**：硬件断点检测补查 **Dr7 使能位**（补"下了断点但当前不在断点上"
+    的漏判形态）+ **线程隐身**（`NtSetInformationThread(ThreadHideFromDebugger)`，
+    仅 ReleaseGuard 发布态启用，Debug 留给开发调试）。
+    ③ **完整性清单覆盖全包**（宿主侧 `tools/build.ps1` 新增 `Get-ProtectedFileList`）：
+    清单从 4 个文件扩到 **21 个** = 顶层全部 dll/exe + deps/runtimeconfig json +
+    `runtimes\win-x64\native\*.dll`（含 SQLite.Interop.dll）；第三方 DLL 与依赖解析入口
+    不再能被替换注入。**刻意排除**非 win-x64 的 runtimes（本机不加载）与
+    `config\config.ini` 等运行时产物（内容随运行变化，纳入必然误报）。
+    ⚠️ **现场影响**：清单现也覆盖**入口 exe 与 deps/runtimeconfig json**——替换/改名 exe
+    或改依赖 json 都会判未激活；发布包应**整体替换**而非单文件热更。
   **发布唯一入口**=`tools/build.ps1 -Configuration Release -Pack`（见构建段）。
   若将来引用失效，备选才是按 kaleidoscope AGENTS 迁移方案给它加
   `net8.0-windows` 多目标——那是跨仓库大动作，需用户明确批准。
