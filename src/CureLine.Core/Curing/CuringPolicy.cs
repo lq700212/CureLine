@@ -30,6 +30,15 @@ public sealed class CuringPolicy
     /// </summary>
     public const int DefaultGlobalMinutes = 1440;
 
+    /// <summary>
+    /// 缺省光栅报警延时（秒）：1.0 秒（2026-12-26 用户现场误报反馈后定档）。
+    /// 行业常规：安全光栅本体响应时间 10~30ms，电气抖动与物料掠过多在 0.2~0.5s，
+    /// 监控型（非安全回路）光栅防误报的常规做法是"被挡持续 0.5~1s 才判有效遮挡"；
+    /// 1.0 秒既能滤掉托盘/料车掠过与瞬时抖动，又短到操作员无感（红灯晚亮 1 秒）。
+    /// 0 = 立即报警（老行为；Core 独立/测试缺省）。
+    /// </summary>
+    public const double DefaultGrillAlarmDelaySeconds = 1.0;
+
     /// <summary>策略名（库内唯一，激活与界面选择的键）。</summary>
     public string Name { get; set; } = "";
 
@@ -81,6 +90,18 @@ public sealed class CuringPolicy
     /// 缺省 Manual：报警必须由人确认才消失（安全侧）。
     /// </summary>
     public GrillAlarmResetMode GrillResetMode { get; set; } = GrillAlarmResetMode.Manual;
+
+    /// <summary>
+    /// 光栅报警延时（秒，随策略保存/激活）：被挡**持续**达到该时长才报警
+    /// （红灯+蜂鸣+塔灯红+复位窗）。0=立即报警（老行为）。
+    /// 为什么需要：现场反馈光栅偶发误报——人手/托盘/料车短暂掠过光栅即亮红灯，
+    /// 操作员要逐条人工复位，误报成了噪声。延时把"瞬时遮挡"与"真的有人在架区"
+    /// 区分开：短暂遮挡忽略（并记日志说明遮挡时长），持续遮挡才报。
+    /// 行业常规 1.0 秒（见 DefaultGrillAlarmDelaySeconds 注释）。
+    /// 只作用于**报警**，不影响门控闸（托盘到位要光栅让空才计时——那是工艺防呆，
+    /// 加延时会拖慢开计时，不做）。
+    /// </summary>
+    public double GrillAlarmDelaySeconds { get; set; } = DefaultGrillAlarmDelaySeconds;
 
     /// <summary>
     /// 是否预置策略（出厂模板）。true=预置：策略窗可查看/编辑参数、可"套用为
@@ -156,6 +177,10 @@ public static class CuringPolicyValidator
             errors.Add("策略名不能为空。");
         if (policy.GlobalMinutes < 1)
             errors.Add($"策略[{policy.Name}] 全局时长需 ≥1 分钟（当前 {policy.GlobalMinutes}）。");
+        // 【V0.0.127】光栅报警延时范围 0~60 秒（0=立即报警=老行为；超范围手改坏
+        // 的策略文件不许落盘——延时过大会漏报，过小等于没延时）。
+        if (policy.GrillAlarmDelaySeconds is < 0 or > 60)
+            errors.Add($"策略[{policy.Name}] 光栅报警延时需在 0~60 秒（当前 {policy.GrillAlarmDelaySeconds}）。");
         foreach (var (level, minutes) in policy.LevelMinutes)
         {
             if (level is < 1 or > MaxLevel)

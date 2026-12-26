@@ -70,4 +70,13 @@
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\extern\kaleidoscope\Tools\build-native.ps1&quot; -Configuration $(Configuration)" />
   </Target>
 
+  <!--【V0.0.127】测试输出目录的完整性清单（子模块 kaleidoscope V2.11.5+ 托管侧独立
+      完整性校验：Release 构建下缺 integrity.dat 一律判未激活，授权用例必红；Debug 下
+      有清单也校验）。清单按产物 SHA256 签——构建会改 DLL 哈希，先签后建即失效，
+      所以必须挂在 AfterBuild（构建完自动重签）。私钥/公钥缺失时脚本自行跳过
+      （其它机器无签名私钥也能编译；Release 测试需在签发机跑）。-->
+  <Target Name="GenerateTestIntegrityManifest" AfterTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\tools\gen_test_integrity.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Version &quot;$(Version)&quot;" />
+  </Target>
+
 </Project>

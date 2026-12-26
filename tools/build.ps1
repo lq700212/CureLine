@@ -45,6 +45,27 @@
          包内 KxSecurityNative.dll 非 plain（为 ReleaseGuard 版）、integrity.dat 验签与
          全部条目哈希 PASS、清单覆盖四件受保护文件，并断言无 pdb / 私钥 / 授权状态。
 
+    【V0.0.127：子模块升 V2.11.7 的加固适配（2026-12-26）】
+      子模块 V2.11.5 起托管侧有**独立完整性校验**（IntegrityGuard）：Release 构建下
+      缺 integrity.dat / 清单缺 VERSION 行 / 验签不过 → 直接判未激活（授权门禁拦）。
+      V2.11.7 起完整性校验支持**按项目隔离**（清单 header + 验签公钥构建期注入）。
+      本脚本据此做了四处适配（缺一即发布即挂）：
+        ① 完整性密钥与激活码密钥分离：本项目专属完整性私钥
+           tools\LicenseIssuer\tools/IntegrityKey（DPAPI，只在签发机），
+           公钥 tools\integrity-pubkey.txt 入库（非秘密）。
+        ② 子模块构建注入项目隔离值（msbuild /p:KxIntegrityInjected=true
+           + /p:KxIntegrityHeader + /p:KxIntegrityPubKeyB64）——托管侧
+           IntegrityGuard 读注入值（未注入才回落历史公钥）。
+        ③ 原生授权核同步注入同一公钥与 header（build-native.ps1
+           -IntegrityPubKeyB64 / -IntegrityHeader）——native 期望值 == 清单实际值
+           （子模块 V2.11.7 踩坑记录：只验单侧会漏掉 header/公钥错配，
+            现场表现=发布版恒判未激活）。
+        ④ 清单写 VERSION 行（-Version）+ 程序集版本号注入（/p:Version）：
+           托管侧与 native 侧都要求 VERSION 行存在，且入口 exe 在清单里时
+           还要与 exe 文件版本一致（防旧清单配新文件）。
+      测试目录同样要生成 integrity.dat（Release 下缺清单=授权用例必红），
+      且必须在测试构建之后生成（构建会改 DLL 哈希）。
+
 .PARAMETER Configuration
     Debug（默认，开发自测，子模块含开发授权兜底）或 Release（发布，兜底整段剔除）。
 
@@ -343,11 +364,15 @@ function Invoke-ObfuscatedSmoke {
         # 发布加固（V0.0.123）：冒烟目录必须落成最终交付形态（ReleaseGuard native + 签名
         # integrity.dat）。此时受保护文件（三 DLL + native）已定稿，之后冒烟只读不改；
         # config.ini 在受保护清单之外且已在此之前写好。
-        if (-not (Test-Path $licenseKey)) {
-            Fail "找不到签名私钥：$licenseKey（-Pack 加固生成 integrity.dat 必需；请确认 tools\LicenseIssuer\LicenseSignKey.dat 在位）"
+        if (-not (Test-Path $integrityKey)) {
+            Fail "找不到完整性签名私钥：$integrityKey（-Pack 加固生成 integrity.dat 必需；请确认 tools\LicenseIssuer\tools/IntegrityKey 在位）"
         }
         $protectedFiles = "$prog.dll,CureLine.Core.dll,Kaleidoscope.dll"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles -KeyFile $licenseKey -ForceNative
+        # 【V0.0.127】完整性签名私钥与激活码私钥分离（V2.11.4 起子模块口径）；
+        # header/公钥/VERSION 行按本项目口径传入——native 期望值与清单实际值同源。
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles `
+            -KeyFile $integrityKey -Header $integrityHeader -PubKeyB64 $integrityPubKey `
+            -IntegrityPubKeyB64 $integrityPubKey -RequireIntegrityVersion -Version $versionTriple -ForceNative
         if ($LASTEXITCODE -ne 0) { Fail "发布加固失败（$prog 冒烟目录，exit=$LASTEXITCODE）" }
         if (-not (Test-Path (Join-Path $dst 'integrity.dat'))) {
             Fail "发布加固未产出 integrity.dat：$dst"
@@ -395,11 +420,46 @@ function Invoke-ObfuscatedSmoke {
     }
 }
 
+# ---------------------------------------------------------------- 版本号与完整性密钥
+# 【版本号真源 = CHANGELOG 最新版本标题（V0.0.127 起）】
+#   exe 文件版本（/p:Version 注入程序集）、完整性清单 VERSION 行、发布包目录名
+#   三处同源——V2.11.4+ 的清单带 VERSION 行并与入口 exe 版本比对，版本口径必须一致。
+if (-not $Version) {
+    $head = Get-Content (Join-Path $repoRoot 'CHANGELOG.md') -Encoding utf8 |
+        Where-Object { $_ -match '^##\s*V[\d.]+' } | Select-Object -First 1
+    if ($head -and $head -match '(V[\d.]+)') { $Version = $Matches[1] }
+}
+if (-not $Version) { Fail '无法确定版本号：请用 -Version 指定（如 -Version V0.0.127）' }
+$versionTriple = (($Version.TrimStart('V', 'v').Split('.') + @('0', '0', '0'))[0..2]) -join '.'
+
+# 【完整性校验按项目隔离（子模块 V2.11.7）】
+#   header = 本项目标识；公钥 = 本项目专属完整性公钥（入库，非秘密）；
+#   私钥 = 本项目专属完整性签名私钥（DPAPI，只在签发机，绝不入库/不入包）。
+#   与激活码私钥分离：激活码私钥泄露不牵连完整性清单。
+$integrityHeader = 'CURELINE-INTEGRITY-V1'
+$integrityPubKeyFile = Join-Path $repoRoot 'tools\integrity-pubkey.txt'
+$integrityKey = Join-Path $repoRoot 'tools\LicenseIssuer\tools/IntegrityKey'
+if (-not (Test-Path $integrityPubKeyFile)) {
+    Fail "缺少完整性公钥文件：$integrityPubKeyFile（子模块 V2.11.7 按项目隔离必需）"
+}
+$integrityPubKey = ([IO.File]::ReadAllText($integrityPubKeyFile)).Trim()
+if ($integrityPubKey.Length -lt 64) {
+    Fail "完整性公钥内容异常（长度 $($integrityPubKey.Length)）：$integrityPubKeyFile"
+}
+# 私钥：Release 测试与 -Pack 都要签清单（Release 下托管侧缺清单=判未激活）
+$integrityKeyRequired = ($Configuration -eq 'Release') -or $Pack
+if ($integrityKeyRequired -and -not (Test-Path $integrityKey)) {
+    Fail "缺少完整性签名私钥：$integrityKey（Release 测试与 -Pack 签 integrity.dat 必需；DPAPI 保护，只在签发机可用）"
+}
+
 # ---------------------------------------------------------------- 0. 前置信息
 Write-Host ''
 Write-Host 'CureLine 构建脚本' -ForegroundColor White
 Write-Host ("  仓库：" + $repoRoot)
 Write-Host ("  配置：" + $Configuration)
+# 【V0.0.127】版本号 + 完整性口径（同源三处：exe 文件版本 / 清单 VERSION 行 / 包目录名）
+Write-Host ("  版本：" + $Version + "（" + $versionTriple + "）")
+Write-Host ("  完整性：" + $integrityHeader + "（项目专属公钥 + 独立签名私钥）")
 Write-Host ("  测试：" + $(if ($SkipTests) { '跳过（-SkipTests）' } else { '跑全量' }))
 Write-Host ("  打包：" + $(if ($Pack) { '是' } else { '否' }))
 if ($Pack) {
@@ -423,6 +483,11 @@ Write-Ok $msbuild
 # ---------------------------------------------------------------- 2. 原生授权核 + 子模块主库
 Write-Step ("2/9 构建原生授权核 KxSecurityNative 与子模块 Kaleidoscope（" + $Configuration + "）")
 $nativeScript = Join-Path $repoRoot 'extern\kaleidoscope\Tools\build-native.ps1'
+# plain 版原生核不做完整性校验（完整性链在 ReleaseGuard 版里）——此处不注入完整性
+# 公钥，避免与各 csproj 的 BuildNativeSecurity 参数不一致导致每次构建重编 native。
+# 真正做完整性校验的 guard 版由 harden-release.ps1 构建时注入（-IntegrityPubKeyB64/
+# -IntegrityHeader/-RequireIntegrityVersion）——native 期望值 == 清单实际值，
+# 防 V2.11.7 记录的"只验单侧漏掉 header/公钥错配→发布版恒判未激活"。
 & powershell -NoProfile -ExecutionPolicy Bypass -File $nativeScript -Configuration $Configuration -Force
 if ($LASTEXITCODE -ne 0) { Fail "原生授权核构建失败（exit=$LASTEXITCODE）" }
 $nativeDll = Join-Path $repoRoot ("extern\kaleidoscope\native\KxSecurityNative\bin\$Configuration\KxSecurityNative.dll")
@@ -438,7 +503,10 @@ $makeIntegrityScript = Join-Path $repoRoot 'extern\kaleidoscope\Tools\make-integ
 $licenseKey = Join-Path $repoRoot 'tools\LicenseIssuer\LicenseSignKey.dat'
 
 $subProj = Join-Path $repoRoot 'extern\kaleidoscope\Kaleidoscope\Kaleidoscope.csproj'
-& $msbuild $subProj "/p:Configuration=$Configuration" /p:Platform=AnyCPU /t:Build /nologo /v:m
+# 【V0.0.127】按项目隔离注入（子模块 V2.11.7）：托管侧 IntegrityGuard 读注入的
+# header + 公钥（不注入则回落历史公钥=所有宿主共用，隔离失效）。
+& $msbuild $subProj "/p:Configuration=$Configuration" /p:Platform=AnyCPU /t:Build /nologo /v:m `
+    /p:KxIntegrityInjected=true "/p:KxIntegrityHeader=$integrityHeader" "/p:KxIntegrityPubKeyB64=$integrityPubKey"
 if ($LASTEXITCODE -ne 0) { Fail "子模块主库构建失败（exit=$LASTEXITCODE）" }
 $subDll = Join-Path $repoRoot ("extern\kaleidoscope\Kaleidoscope\bin\$Configuration\Kaleidoscope.dll")
 if (-not (Test-Path $subDll)) { Fail "子模块主库产物缺失：$subDll" }
@@ -453,7 +521,9 @@ Write-Ok ('产出 ' + (Join-Path $repoRoot ("extern\kaleidoscope\Kaleidoscope.UI
 
 # ---------------------------------------------------------------- 4. 主解决方案
 Write-Step ("4/9 构建主解决方案 CureLine.slnx（" + $Configuration + "）")
-dotnet build (Join-Path $repoRoot 'CureLine.slnx') -c $Configuration --nologo
+# 【V0.0.127】注入版本号：exe 文件版本 = 完整性清单 VERSION 行 = CHANGELOG 版本
+# （V2.11.4+ 清单带 VERSION 行并与入口 exe 版本比对，版本口径必须同源）。
+dotnet build (Join-Path $repoRoot 'CureLine.slnx') -c $Configuration --nologo /p:Version=$versionTriple
 if ($LASTEXITCODE -ne 0) { Fail "主解决方案构建失败（exit=$LASTEXITCODE）" }
 Write-Ok '主解决方案构建通过'
 
@@ -463,7 +533,31 @@ if ($SkipTests) {
     Write-Host '  [SKIP] 已指定 -SkipTests' -ForegroundColor Yellow
     if ($Pack) { Write-Host '  [WARN] 打包前跳过测试，请自行确认改动风险' -ForegroundColor Yellow }
 } else {
-    dotnet test (Join-Path $repoRoot 'tests\CureLine.Tests\CureLine.Tests.csproj') -c $Configuration --nologo
+    # 【V0.0.127】测试输出目录也要有 integrity.dat：子模块 V2.11.5 起托管侧独立
+    #   完整性校验——Release 构建下缺清单一律判未激活（授权门禁拦，授权用例必红）；
+    #   Debug 下有清单也校验（顺带把真实验签路径走一遍）。
+    #   必须在构建之后生成（构建会改 DLL 哈希：先签后建=清单失效）。
+    #   清单必须覆盖 native 条目（托管侧"清单缺少授权组件条目"即失败）。
+    $testOut = Join-Path $repoRoot "tests\CureLine.Tests\bin\$Configuration\net8.0-windows"
+    if (Test-Path $integrityKey) {
+        $testProtected = 'KxSecurityNative.dll,CureLine.Core.dll,Kaleidoscope.dll'
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $makeIntegrityScript -TargetDir $testOut `
+            -Files $testProtected -KeyFile $integrityKey -Header $integrityHeader `
+            -PubKeyB64 $integrityPubKey -Version $versionTriple
+        if ($LASTEXITCODE -ne 0) { Fail "测试目录 integrity.dat 生成失败（exit=$LASTEXITCODE）" }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $makeIntegrityScript -Verify -TargetDir $testOut `
+            -Header $integrityHeader -PubKeyB64 $integrityPubKey -Version $versionTriple
+        if ($LASTEXITCODE -ne 0) { Fail "测试目录 integrity.dat 复核失败（exit=$LASTEXITCODE）" }
+        Write-Ok ("测试目录完整性清单已生成并复核通过：" + $testOut)
+    } else {
+        # Debug + 无签名私钥：托管侧 Debug 无清单即跳过校验，测试仍可跑。
+        Write-Host '  [INFO] 无完整性签名私钥，跳过测试目录清单生成（Debug 下托管侧无清单即跳过校验）' -ForegroundColor Yellow
+        if ($Configuration -eq 'Release') {
+            Fail 'Release 测试缺完整性签名私钥：托管侧 Release 下缺清单一律判未激活，测试无法通过'
+        }
+    }
+    # --no-build：清单是按当前产物哈希签的，再 build 会改哈希导致清单失效。
+    dotnet test (Join-Path $repoRoot 'tests\CureLine.Tests\CureLine.Tests.csproj') -c $Configuration --nologo --no-build
     if ($LASTEXITCODE -ne 0) { Fail "测试失败（exit=$LASTEXITCODE）" }
     Write-Ok '测试全绿'
 }
@@ -517,13 +611,8 @@ if ($Pack) {
 if ($Pack) {
     Write-Step '9/9 组装发布包'
 
-    # 版本号：优先参数，否则从 CHANGELOG 最新版本标题解析
-    if (-not $Version) {
-        $head = Get-Content (Join-Path $repoRoot 'CHANGELOG.md') -Encoding utf8 |
-            Where-Object { $_ -match '^##\s*V[\d.]+' } | Select-Object -First 1
-        if ($head -and $head -match '(V[\d.]+)') { $Version = $Matches[1] }
-    }
-    if (-not $Version) { Fail '无法确定版本号：请用 -Version 指定（如 -Version V0.0.111）' }
+    # 版本号：已在脚本开头统一解析（V0.0.127）——exe 文件版本、清单 VERSION 行、
+    # 包目录名三处同源，这里直接复用。
 
     $stamp = Get-Date -Format 'yyyyMMdd'
     $packRoot = Join-Path $repoRoot ("out\CureLine_" + $Version + "_" + $stamp)
@@ -558,11 +647,14 @@ if ($Pack) {
         # 发布加固（V0.0.123）：包目录全部文件定稿（混淆 DLL 已替换）后，调用子模块通用入口
         # 完成 ReleaseGuard native 覆盖 + integrity.dat 生成签名与复核。
         # 【红线】integrity.dat 生成后受保护文件一个字节都不能再改；其后宿主侧断言只读。
-        if (-not (Test-Path $licenseKey)) {
-            Fail "找不到签名私钥：$licenseKey（-Pack 加固生成 integrity.dat 必需；私钥不入包）"
+        if (-not (Test-Path $integrityKey)) {
+            Fail "找不到完整性签名私钥：$integrityKey（-Pack 加固生成 integrity.dat 必需；私钥不入包）"
         }
         $protectedFiles = "$prog.dll,CureLine.Core.dll,Kaleidoscope.dll"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles -KeyFile $licenseKey -ForceNative
+        # 【V0.0.127】完整性签名私钥与激活码私钥分离 + 按项目隔离的 header/公钥。
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $hardenScript -TargetDir $dst -Files $protectedFiles `
+            -KeyFile $integrityKey -Header $integrityHeader -PubKeyB64 $integrityPubKey `
+            -IntegrityPubKeyB64 $integrityPubKey -RequireIntegrityVersion -Version $versionTriple -ForceNative
         if ($LASTEXITCODE -ne 0) { Fail "发布包加固失败（$prog，exit=$LASTEXITCODE）" }
 
         # 原生授权核必带（V0.0.123 起为 ReleaseGuard 加固版）：缺 DLL 现场授权按未激活锁死；
@@ -578,9 +670,18 @@ if ($Pack) {
         # integrity.dat 存在性 + 独立复核（验签 + 全部条目哈希）+ 清单覆盖四件受保护文件
         $packIntegrity = Join-Path $dst 'integrity.dat'
         if (-not (Test-Path $packIntegrity)) { Fail ("发布包缺少完整性清单：" + $packIntegrity) }
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $makeIntegrityScript -Verify -TargetDir $dst
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $makeIntegrityScript -Verify -TargetDir $dst `
+            -Header $integrityHeader -PubKeyB64 $integrityPubKey -Version $versionTriple
         if ($LASTEXITCODE -ne 0) { Fail "发布包 integrity.dat 复核失败（$prog，exit=$LASTEXITCODE）" }
         $manifestText = [IO.File]::ReadAllText($packIntegrity, [Text.Encoding]::UTF8)
+        # 【V0.0.127】清单首行必须是本项目 header（按项目隔离：别的项目的清单
+        # 装到本包里必须验签失败）+ VERSION 行必须与版本号同源。
+        if (-not $manifestText.StartsWith($integrityHeader)) {
+            Fail ("发布包 integrity.dat 首行 header 不是本项目标识：" + $integrityHeader + "：" + $packIntegrity)
+        }
+        if (-not $manifestText.Contains("VERSION " + $versionTriple)) {
+            Fail ("发布包 integrity.dat 缺 VERSION 行或版本不符（期望 " + $versionTriple + "）：" + $packIntegrity)
+        }
         foreach ($pf in @("$prog.dll", 'CureLine.Core.dll', 'Kaleidoscope.dll', 'KxSecurityNative.dll')) {
             if (-not $manifestText.Contains($pf)) {
                 Fail ("发布包 integrity.dat 受保护清单缺少 $pf：" + $packIntegrity)

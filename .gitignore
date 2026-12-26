@@ -22,6 +22,14 @@ hsl.dat
 HslLicense.dat
 # 软件激活签名私钥（厂商信任根：丢失=已发激活码全部作废，外泄=可伪造激活码）
 LicenseSignKey.dat
+# 完整性清单签名私钥（CureLine 专属，与激活码私钥分离：V2.11.4 起完整性验签
+# 密钥独立，激活码私钥泄露不牵连完整性；V2.11.7 起完整性校验按项目隔离——
+# 本项目私钥只签本项目的 integrity.dat）。DPAPI 保护，只在签发机可用。
+tools/IntegrityKey
+# 完整性签名工具（IntegritySigner keygen / LicenseIssuer）在自身目录下落的默认密钥
+# 输出目录（tools\IntegrityKey 相对 exe 目录）——同属机密，绝不入库。
+tools/LicenseIssuer/tools/
+IntegrityKey
 # 软件授权状态落盘（kaleidoscope LicenseGate，exe 同目录；含激活记录=机密数据）
 MainSetting/
 

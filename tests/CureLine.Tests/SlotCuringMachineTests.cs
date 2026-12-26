@@ -39,7 +39,8 @@ public class SlotCuringMachineTests
         Func<bool>? alarmEnabledProvider = null,
         Func<int, int, bool>? loadPendingProvider = null,
         Func<int, int, int>? resumeBaselineProvider = null,
-        bool deferLampWrites = false)
+        bool deferLampWrites = false,
+        Func<double>? grillAlarmDelayProvider = null)
     {
         var bus = new ScriptedPointBus();
         var logs = new List<string>();
@@ -52,7 +53,9 @@ public class SlotCuringMachineTests
             grillAlarmEnabledProvider: alarmEnabledProvider,
             loadPendingProvider: loadPendingProvider,
             resumeBaselineProvider: resumeBaselineProvider,
-            deferLampWrites: deferLampWrites);
+            deferLampWrites: deferLampWrites,
+            // 【V0.0.127】报警延时（秒）：不注入=0=立即报警（老行为，既有断言零改动）。
+            grillAlarmDelayProvider: grillAlarmDelayProvider);
         // 宿主转发边沿（生产由 MainViewModel 做——machine 不直接订阅总线）
         bus.PointChanged += (_, e) => machine.OnPointChanged(e);
         return (bus, machine, logs);
@@ -1702,6 +1705,92 @@ public class SlotCuringMachineTests
                 machine.Pump(_now);                    // 同值 → 库去重短路，不入队不写
             }
             Assert.Empty(bus.Writes);
+        }
+    }
+
+    // ---------- 光栅报警延时 + 光栅信号监控（V0.0.127，现场误报反馈） ----------
+
+    [Fact(DisplayName = "光栅报警延时：被挡未达阈值不报警，到期才亮红灯")]
+    public void GrillAlarmDelay_NotDueYet_NoAlarm_ThenAlarmsWhenDue()
+    {
+        // 阈值 2 秒：被挡 1 秒不报（托盘/料车掠过不算异常），
+        // 持续到 2 秒以上才亮红灯（真有人在架区）。
+        var (bus, machine, logs) = Make(
+            new CuringPolicy { Name = "T", GlobalMinutes = 60 },
+            grillAlarmDelayProvider: () => 2.0);
+        using (machine)
+        {
+            bus.SetInput(Tray(1, 1), true);   // 托盘到位 → 计时中
+            bus.SetInput(GrillL(1, 1), true);  // ON=挡（本组剧本按常开口径写电平）
+            Assert.False(Wrote(bus.Writes, Lamp(IoPointRole.LampRed, 1, 1), true));
+
+            _now = _now.AddSeconds(1);
+            machine.Pump(_now);
+            Assert.False(Wrote(bus.Writes, Lamp(IoPointRole.LampRed, 1, 1), true));
+
+            _now = _now.AddSeconds(1.5);
+            machine.Pump(_now);
+            Assert.True(Wrote(bus.Writes, Lamp(IoPointRole.LampRed, 1, 1), true));
+            Assert.Contains(logs, m => m.Contains("光栅被挡"));
+        }
+    }
+
+    [Fact(DisplayName = "光栅报警延时：短暂遮挡让空不报警，日志写明遮挡时长与忽略")]
+    public void GrillAlarmDelay_ShortBlockThenClear_NoAlarm_LogsIgnored()
+    {
+        var (bus, machine, logs) = Make(
+            new CuringPolicy { Name = "T", GlobalMinutes = 60 },
+            grillAlarmDelayProvider: () => 2.0);
+        using (machine)
+        {
+            bus.SetInput(Tray(1, 1), true);
+            bus.SetInput(GrillL(1, 1), true);            // 被挡
+            _now = _now.AddMilliseconds(400);
+            bus.SetInput(GrillL(1, 1), false);           // 让空（ON=挡 → OFF=让空）
+            Assert.False(Wrote(bus.Writes, Lamp(IoPointRole.LampRed, 1, 1), true));
+            // 现场排障关键行：遮挡多久、为什么没报。
+            Assert.Contains(logs, m => m.Contains("未达报警延时阈值") && m.Contains("忽略"));
+        }
+    }
+
+    [Fact(DisplayName = "光栅信号监控：每次信号变化记原始 ON/OFF 与挡空解释")]
+    public void GrillSignalMonitor_LogsRawLevelOnEachChange()
+    {
+        var (bus, machine, logs) = Make(new CuringPolicy { Name = "T", GlobalMinutes = 60 });
+        using (machine)
+        {
+            bus.SetInput(Tray(1, 1), true);
+            bus.SetInput(GrillL(1, 1), true);   // ON=挡（常开剧本）
+            Assert.Contains(logs, m => m.Contains("光栅信号变化")
+                && m.Contains("左侧") && m.Contains("原始=ON"));
+        }
+    }
+
+    [Fact(DisplayName = "光栅报警延时 0=立即报警（老行为，Core 缺省不变）")]
+    public void GrillAlarmDelay_Zero_AlarmsImmediately()
+    {
+        var (bus, machine, _) = Make(new CuringPolicy { Name = "T", GlobalMinutes = 60 });
+        using (machine)
+        {
+            bus.SetInput(Tray(1, 1), true);
+            bus.SetInput(GrillL(1, 1), true);   // 被挡即报（不注入延时 provider=0）
+            Assert.True(Wrote(bus.Writes, Lamp(IoPointRole.LampRed, 1, 1), true));
+        }
+    }
+
+    [Fact(DisplayName = "光栅报警延时只管报警：门控让空即开计时不受延时影响")]
+    public void GrillAlarmDelay_DoesNotSlowGateRelease()
+    {
+        var (bus, machine, _) = Make(
+            new CuringPolicy { Name = "T", GlobalMinutes = 60, GrillGate = true },
+            grillAlarmDelayProvider: () => 5.0);
+        using (machine)
+        {
+            bus.SetInput(GrillL(1, 1), true);   // 先挡（ON=挡）
+            bus.SetInput(Tray(1, 1), true);      // 托盘到位 → 等门控
+            Assert.Equal(SlotPhase.WaitingGate, machine.GetStatus(1, 1)!.Phase);
+            bus.SetInput(GrillL(1, 1), false);  // 让空 → 立即开计时（门控不等延时）
+            Assert.Equal(SlotPhase.Curing, machine.GetStatus(1, 1)!.Phase);
         }
     }
 }

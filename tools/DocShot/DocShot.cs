@@ -943,6 +943,10 @@ public static class Program
         // 放回口径确认窗桩（V0.0.99 接口补齐）：镜头段显式构造真实窗拍。
         public CureLine.Core.Curing.SlotReloadChoice AskSlotReloadBasis(
             CureLine.Core.Curing.SlotReloadPrompt prompt) => CureLine.Core.Curing.SlotReloadChoice.Cancel;
+        // 库位绑定管理窗桩（V0.0.125 接口补齐）：harness 截图不弹真实绑定管理窗
+        // （镜头段如需该窗另行显式构造，同日志窗口径）。
+        public void ShowSlotBinding(CureLine.Core.Curing.SlotBindingSession session,
+            SlotProductTraceStore trace) { }
     }
 
     private sealed class SilentGatewayDialogs : GwDialogs

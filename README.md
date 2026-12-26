@@ -31,8 +31,9 @@ IO 耦合器（Modbus TCP）**30 仓位**程控（双架 60）：
   扫码绑定显示"已绑 N 件"，未绑定红字提示（不拦截流程）。
 - **仓位状态机**：托盘到位 →（光栅门控）→ 黄灯计时 → 绿灯放行 → 离架回空闲；
   断电续算可配、断连自动对齐。
-- **光栅四项随策略**：门控 / 信号类型（缺省常闭）/ 报警总开关 / 报警解除
-  （缺省人工复位）——计时中被挡红灯报警 + 蜂鸣，人工确认才解除；
+- **光栅五项随策略**：门控 / 信号类型（缺省常闭）/ 报警总开关 / 报警解除
+  （缺省人工复位）/ **报警延时**（缺省 1 秒）——计时中被挡红灯报警 + 蜂鸣，
+  人工确认才解除；**被挡持续超过延时才报**（托盘/料车掠过、手瞬时伸入不误报）；
   上料未确认期间静默不误报。
 - **工艺策略窗**：时长三级覆盖（仓位 > 层 > 全局），画布点格子直接改、
   框选批量应用；时/分单位切换全界面联动。
@@ -186,6 +187,24 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
 > 增加 `-SkipNative` / `-AllowRenamedPublicApi`、`build-native.ps1` 的 stamp 改为源指纹 + 产物
 > 哈希两行（防 Debug/Release 共用 `-OutDir` 误跳过）、库混淆模板加 `UseUnicodeNames=true`；
 > CureLine 的调用参数与加固口径不变（仍 `-ForceNative` 一步完成 guard native + 签名清单）。
+> **V0.0.127 / kaleidoscope V2.11.7** 起完整性校验**按项目隔离** + 托管侧独立校验：
+> ① 子模块 V2.11.5 起托管层自带完整性验签（`IntegrityGuard`）——**Release 构建下缺
+> `integrity.dat`、清单缺 `VERSION` 行、验签不过一律判未激活**（软件激活不了）；
+> ② V2.11.7 起清单 header 与验签公钥支持构建期注入（`/p:KxIntegrityInjected=true`
+> + `KxIntegrityHeader` + `KxIntegrityPubKeyB64`）——CureLine 用**本项目专属**口径：
+> header `CURELINE-INTEGRITY-V1`、公钥 `tools/integrity-pubkey.txt`（入库，非秘密）、
+> 签名私钥 `tools\LicenseIssuer\tools/IntegrityKey`（DPAPI，gitignore，不入库/不入包），
+> **与激活码私钥分离**（激活码私钥泄露不牵连完整性清单）；
+> ③ `tools/build.ps1` 四处同源：子模块构建注入 → guard native 构建注入 → 清单写
+> `VERSION` 行（版本真源=CHANGELOG 最新版本，`/p:Version` 注入程序集版本）→ 复核；
+> ④ 测试输出目录同样生成清单（测试工程 csproj 的 `AfterBuild` 自动重签：清单按产物
+> 哈希签，构建改哈希即失效）。
+> ⚠️ **换钥连带影响**：完整性公钥换新后，旧包清单用旧私钥签——**新程序验旧包会失败**
+> （现场表现=软件被判未激活）→ **现场必须整包替换**（不能只换 exe）。
+> ⚠️ **换钥后必须走 `tools\build.ps1` 重建**（宿主对子模块是"引用编译产物"）：子模块库
+> 内嵌的公钥是构建那一刻的值，只换公钥文件不重建子模块就会"库用旧公钥验签、清单用
+> 新公钥签"→ 托管侧判未激活；测试链已内置同源校验（扫库内嵌公钥 vs
+> `tools/integrity-pubkey.txt`，不一致直接报错）。
 
 ---
 

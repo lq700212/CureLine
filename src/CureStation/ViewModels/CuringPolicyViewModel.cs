@@ -303,7 +303,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
 
     /// <summary>开关组 ToolTip（一句话口径；随切换刷新）。</summary>
     public string GrillAlarmSwitchToolTip => _editGrillAlarmEnabled
-        ? "开：计时中光栅被挡即报警（仓位红灯+机台蜂鸣）。随策略保存，激活后生效。"
+        ? "开：计时中光栅被挡并持续超过延时才报警（仓位红灯+机台蜂鸣）。随策略保存，激活后生效。"
         : "关：不产生任何报警（门控放行判定不受影响）。随策略保存，激活后生效。";
 
     /// <summary>报警总开关唯一写点：只改编辑区草稿，同时刷新开关文字与 ToolTip。</summary>
@@ -316,6 +316,66 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         Raise(nameof(GrillAlarmSwitchText));
         Raise(nameof(GrillAlarmSwitchToolTip));
     }
+
+    // ---------- 光栅报警延时（策略字段，V0.0.127；随保存/激活） ----------
+    //
+    // 现场反馈"光栅偶尔误报"：人手/托盘/料车短暂掠过光栅即亮红灯 + 蜂鸣，
+    // 操作员要逐条人工复位，误报成了噪声。改法=被挡**持续**达到阈值才报警。
+    // 阈值随策略走（状态机每拍现读激活策略），0=立即报警=老行为。
+    // 编辑用文本框（秒）：解析失败回弹上一个有效值，不弹窗打断编辑。
+
+    private double _editGrillAlarmDelay = CuringPolicy.DefaultGrillAlarmDelaySeconds;
+    private string _editGrillAlarmDelayText =
+        CuringPolicy.DefaultGrillAlarmDelaySeconds.ToString("0.###", CultureInfo.CurrentCulture);
+
+    /// <summary>
+    /// 报警延时编辑文本（秒，0~60）：非法输入回弹上一个有效值。
+    /// 0=被挡即报警（老行为）；&gt;0=被挡持续达到该时长才报警。
+    /// </summary>
+    public string EditGrillAlarmDelayText
+    {
+        get => _editGrillAlarmDelayText;
+        set
+        {
+            string text = (value ?? "").Trim();
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out double seconds)
+                && !double.IsNaN(seconds) && !double.IsInfinity(seconds)
+                && seconds >= 0 && seconds <= 60)
+            {
+                _editGrillAlarmDelay = seconds;
+                _editGrillAlarmDelayText = FormatDelay(seconds);
+            }
+            else
+            {
+                // 非法输入：回弹上一个有效值（范围说明在 ToolTip 里，不弹窗打断编辑）
+                _editGrillAlarmDelayText = FormatDelay(_editGrillAlarmDelay);
+            }
+            Raise(nameof(EditGrillAlarmDelayText));
+            Raise(nameof(GrillAlarmDelayToolTip));
+        }
+    }
+
+    /// <summary>
+    /// 报警延时 ToolTip：当前值 + 范围 + 行业常规说明（一句话口径，别塞长文）。
+    /// </summary>
+    public string GrillAlarmDelayToolTip =>
+        _editGrillAlarmDelay <= 0
+            ? "0 秒=被挡即报警（老行为）。范围 0~60 秒。随策略保存，激活后生效。"
+            : $"被挡持续 {_editGrillAlarmDelay:0.#} 秒才报警（瞬时掠过/抖动忽略）。" +
+              "范围 0~60 秒，行业常规 1 秒。随策略保存，激活后生效。";
+
+    /// <summary>回显/草稿写点的统一入口：设值 + 刷文本与 ToolTip。</summary>
+    private void SetGrillAlarmDelay(double seconds)
+    {
+        _editGrillAlarmDelay = seconds;
+        _editGrillAlarmDelayText = FormatDelay(seconds);
+        Raise(nameof(EditGrillAlarmDelayText));
+        Raise(nameof(GrillAlarmDelayToolTip));
+    }
+
+    /// <summary>秒数的显示文本（0.###：1 / 0.5 / 10）。</summary>
+    private static string FormatDelay(double seconds) =>
+        seconds.ToString("0.###", CultureInfo.CurrentCulture);
 
     private PolicyTimeUnit _timeUnit = PolicyTimeUnit.Hours;   // 缺省口径=时（DurationUnit.ReadIni 同款兜底，构造即被覆盖）
 
@@ -845,6 +905,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         Raise(nameof(GrillResetModeToolTip));
         SetGrillSignalInverted(p.GrillPolarity == GrillSignalPolarity.BlockedOff);
         SetGrillAlarmEnabled(p.GrillAlarmEnabled);
+        // 【V0.0.127】报警延时同属光栅口径，一并随策略回显（换策略即换整套）。
+        SetGrillAlarmDelay(p.GrillAlarmDelaySeconds);
         EditLevel1Min = LevelText(p, 1);
         EditLevel2Min = LevelText(p, 2);
         EditLevel3Min = LevelText(p, 3);
@@ -875,6 +937,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         SetGrillResetMode(GrillAlarmResetMode.Manual);
         SetGrillSignalInverted(true);   // 光栅极性缺省=常闭（现场实测口径）
         SetGrillAlarmEnabled(true);
+        // 【V0.0.127】新建/复位缺省：报警延时 1.0 秒（行业常规；0=立即=老行为）。
+        SetGrillAlarmDelay(CuringPolicy.DefaultGrillAlarmDelaySeconds);
         EditLevel1Min = EditLevel2Min = EditLevel3Min = EditLevel4Min = "";
         SlotRows.Clear();
     }
@@ -899,6 +963,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
                 ? GrillSignalPolarity.BlockedOff
                 : GrillSignalPolarity.BlockedOn,
             GrillResetMode = _editGrillResetMode,
+            // 【V0.0.127】报警延时同属光栅口径，一并随草稿走。
+            GrillAlarmDelaySeconds = _editGrillAlarmDelay,
         };
         draft.GlobalMinutes = ParseOrError(EditGlobalMinutes, src?.GlobalMinutes ?? CuringPolicy.DefaultGlobalMinutes,
             "全局时长", draft.Name, errors);
@@ -966,6 +1032,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         p.GrillAlarmEnabled = draft.GrillAlarmEnabled;
         p.GrillPolarity = draft.GrillPolarity;
         p.GrillResetMode = draft.GrillResetMode;
+        p.GrillAlarmDelaySeconds = draft.GrillAlarmDelaySeconds;
         p.LevelMinutes = draft.LevelMinutes;
         p.SlotMinutes = draft.SlotMinutes;
     }
@@ -1077,6 +1144,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
             existing.GrillAlarmEnabled = draft.GrillAlarmEnabled;
             existing.GrillPolarity = draft.GrillPolarity;
             existing.GrillResetMode = draft.GrillResetMode;
+            existing.GrillAlarmDelaySeconds = draft.GrillAlarmDelaySeconds;
             existing.LevelMinutes = draft.LevelMinutes;
             existing.SlotMinutes = draft.SlotMinutes;
         }

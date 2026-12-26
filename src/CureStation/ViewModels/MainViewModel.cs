@@ -1628,6 +1628,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         ?? GrillSignalPolarity.BlockedOff,
                     grillAlarmEnabledProvider: () => GetActivePolicy()?.GrillAlarmEnabled
                         ?? true,
+                    // 【报警延时 V0.0.127，现场误报反馈】被挡**持续**达到该秒数
+                    // 才报警——托盘/料车掠过、手瞬时伸入不再亮红灯（滤瞬时抖动）；
+                    // 0=立即=老行为。随激活策略走，每拍现取（换策略/激活下一拍生效）。
+                    // 缺省 1.0 秒=行业常规（光栅本体响应 10~30ms，抖动/掠过 0.2~0.5s）。
+                    grillAlarmDelayProvider: () => GetActivePolicy()?.GrillAlarmDelaySeconds
+                        ?? CuringPolicy.DefaultGrillAlarmDelaySeconds,
                     // 【上料抑制 V0.0.97 / V0.0.99 扩到"完全没扫码"】
                     // 该库位的上料流程还没做完（已扫库位码货还没上完，或连库位码
                     // 都还没扫——托盘刚放上、手还没离开就挡了光栅）→ 不报光栅

@@ -414,17 +414,32 @@
                             <Border Grid.Column="3" Width="1" Margin="8,3"
                                     Background="{DynamicResource Brush.Fresh.PanelBorder}"/>
 
-                            <!-- 4 报警总开关（策略字段，V0.0.96 起随策略保存/激活）：开=被挡即报警（缺省），
-                                 关=整条报警链静默（激活该策略时已挂的当场解除；门控放行不受影响），
-                                 滑块开关与门控同款按钮样式=一眼"这是个总闸" -->
-                            <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="光栅报警" VerticalAlignment="Center"
-                                           ToolTip="{Binding GrillAlarmSwitchToolTip, FallbackValue='开：计时中光栅被挡即报警（仓位红灯+机台蜂鸣）。随策略保存，激活后生效。'}"/>
-                                <ToggleButton Style="{StaticResource GrillSwitch}"
-                                              VerticalAlignment="Center" Margin="8,0,0,0"
-                                              IsChecked="{Binding IsGrillAlarmEnabled, FallbackValue=True}"
-                                              Content="{Binding GrillAlarmSwitchText, FallbackValue=已开启}"
-                                              ToolTip="关=不报警（门控不受影响）；开=被挡即报警。随策略保存，激活后生效。"/>
+                            <!-- 4 报警总开关 + 报警延时（V0.0.127 新增延时项；两项同属"报警口径"，
+                                 竖排两行挤在一格里，光栅带不加列——横带已经很满）。
+                                 开关：开=计时中被挡即进入报警链（是否立即亮灯看延时）；
+                                 延时：被挡**持续**达到该秒数才报警，滤掉托盘/料车掠过与瞬时抖动
+                                 （现场误报反馈）。0=立即=老行为。 -->
+                            <StackPanel Grid.Column="4" Orientation="Vertical" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="光栅报警" VerticalAlignment="Center"
+                                               ToolTip="{Binding GrillAlarmSwitchToolTip, FallbackValue='开：计时中光栅被挡并持续超过延时才报警（仓位红灯+机台蜂鸣）。随策略保存，激活后生效。'}"/>
+                                    <ToggleButton Style="{StaticResource GrillSwitch}"
+                                                  VerticalAlignment="Center" Margin="8,0,0,0"
+                                                  IsChecked="{Binding IsGrillAlarmEnabled, FallbackValue=True}"
+                                                  Content="{Binding GrillAlarmSwitchText, FallbackValue=已开启}"
+                                                  ToolTip="关=不报警（门控不受影响）；开=被挡并持续超过延时才报警。随策略保存，激活后生效。"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <TextBlock Text="延时" VerticalAlignment="Center" FontSize="11"
+                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"
+                                               ToolTip="{Binding GrillAlarmDelayToolTip, FallbackValue='被挡持续 1 秒才报警。范围 0~60 秒。随策略保存，激活后生效。'}"/>
+                                    <TextBox Style="{StaticResource FreshInput}" Width="44"
+                                             Margin="6,0,0,0" VerticalAlignment="Center"
+                                             Text="{Binding EditGrillAlarmDelayText, FallbackValue=1, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="{Binding GrillAlarmDelayToolTip, FallbackValue='被挡持续 1 秒才报警。范围 0~60 秒。随策略保存，激活后生效。'}"/>
+                                    <TextBlock Text="秒" VerticalAlignment="Center" Margin="3,0,0,0" FontSize="11"
+                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+                                </StackPanel>
                             </StackPanel>
 
                             <!-- 5 竖分隔 -->

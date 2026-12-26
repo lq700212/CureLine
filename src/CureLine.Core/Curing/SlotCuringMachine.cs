@@ -56,7 +56,27 @@
 //   恒开启（Core 独立/测试缺省——既有行为零改动；程序①现场由激活策略的
 //   GrillAlarmEnabled 决定）。
 //
-// 上料抑制（V0.0.97，用户拍板"上料时不该报警"；V0.0.99 扩到"完全没扫码"）：
+// 光栅报警延时（V0.0.127，现场误报反馈后新增；见 CuringPolicy.GrillAlarmDelaySeconds）：
+//   客户口径"光栅偶尔误报"——人手/托盘/料车短暂掠过光栅即亮红灯 + 蜂鸣，
+//   操作员要逐条人工复位，误报成了噪声。改法：被挡**持续**达到阈值才报警。
+//   ① 阈值随激活策略走（grillAlarmDelayProvider，每拍现取；0=立即报警=老行为；
+//      Core 独立/测试缺省=0，既有断言零改动；程序①现场缺省 1.0 秒——行业常规：
+//      光栅本体响应 10~30ms，抖动/掠过 0.2~0.5s，监控型光栅防误报常规 0.5~1s）。
+//   ② 被挡起点记在 SlotRuntime.GrillBlockedSince（首次观测到被挡的时刻），
+//      让空即清零——再次被挡重新计时（不继承上一轮时长）。
+//   ③ 只作用于报警；门控闸（托盘到位要光栅让空才计时）不加延时（工艺防呆，
+//      加延时等于拖慢开计时）。上料抑制/报警总开关两道静默闸照旧。
+//   ④ 短暂遮挡被忽略时记一条日志（带遮挡时长）——现场看日志即可判定"这次误报
+//      是掠过还是真有人"，不必猜。
+//
+// 光栅信号监控（V0.0.127，与延时同批新增）：每次光栅 DI 变化都记一条日志
+//   （侧别 + 原始 ON/OFF + 按当前极性的挡/空解释 + 当前双侧摘要）——这是排查
+//   误报根因的原始数据（是物料掠过、是对位漂移、还是线路抖动，日志一眼可分）。
+//   防刷屏：同一仓位 1 秒内的连续变化合并计数，窗口满再记一条明细 + 一条
+//   "抖动 N 次"汇总（铁律 4：连续异常中间静默，防刷屏；但抖动本身就是诊断信息，
+//   所以按秒聚合而不是丢弃）。
+//
+
 //   loadPendingProvider（可空，每拍现取）= true 时**该库位的上料流程还没
 //   做完**（操作员已扫库位码、货还没上完——手和产品会挡住光栅，那是正常动作，
 //   报警是误报；连库位码都还没扫的托盘也算——手还没离开就挡了光栅）。
@@ -229,6 +249,13 @@ public sealed class SlotCuringMachine : IDisposable
     /// </summary>
     private readonly PolicySource<bool> _grillAlarmEnabled;
     /// <summary>
+    /// 光栅报警延时政策源（库原语，V0.0.127；每拍现取）：单位秒，0=立即报警。
+    /// null provider=恒 0（Core 独立/测试缺省=老行为，既有断言零改动）；
+    /// 程序①现场由激活策略的 GrillAlarmDelaySeconds 决定（缺省 1.0 秒）。
+    /// provider 须线程安全纯读（后台线程逐拍调）。
+    /// </summary>
+    private readonly PolicySource<double> _grillAlarmDelay;
+    /// <summary>
     /// 上料未确认提供者（V0.0.97；null=恒不抑制——Core 独立/测试缺省，
     /// 程序①现场由扫码会话的上料确认状态决定）。true=该库位正在上料
     /// （操作员已扫库位码、货还没上完），此期间该库位的光栅报警整条链
@@ -316,6 +343,19 @@ public sealed class SlotCuringMachine : IDisposable
         public int TotalMinutes;          // 开计时时锁定的时长（在制热更单向上调，见 ApplyPolicyHotChange）
         public bool AlarmGrill;           // Curing 中光栅被挡的报警态（红灯亮着）——瞬时安全态不落盘
         public DateTimeOffset? TerminatedAt; // 报警确认后人工终止计时的时刻（V0.0.97；算实际固化时长用）
+        /// <summary>
+        /// V0.0.127：本次遮挡的起始时刻（报警延时的计时基准）。
+        /// 首次观测到"被挡"时置位，"让空"清零——再次被挡重新计时（不继承上一轮）。
+        /// null=当前没被挡（或还没观测到被挡）。
+        /// </summary>
+        public DateTimeOffset? GrillBlockedSince;
+        /// <summary>
+        /// V0.0.127：光栅信号日志的聚合窗口起点（1 秒）。
+        /// 同一仓位 1 秒内的连续信号变化合并计数（防刷屏），窗口满再记明细+汇总。
+        /// </summary>
+        public DateTimeOffset? GrillLogWindowAt;
+        /// <summary>V0.0.127：当前聚合窗口内的光栅信号变化次数（汇总日志用）。</summary>
+        public int GrillLogWindowCount;
     }
 
     /// <summary>
@@ -352,7 +392,13 @@ public sealed class SlotCuringMachine : IDisposable
         Func<bool>? grillAlarmEnabledProvider = null,
         Func<int, int, bool>? loadPendingProvider = null,
         Func<int, int, int>? resumeBaselineProvider = null,
-        bool deferLampWrites = false)
+        bool deferLampWrites = false,
+        /// <summary>
+        /// V0.0.127：光栅报警延时（秒）提供者，每拍现取；null=恒 0=立即报警
+        /// （Core 独立/测试缺省，老行为零改动）。程序①现场由激活策略的
+        /// GrillAlarmDelaySeconds 决定（缺省 1.0 秒）。
+        /// </summary>
+        Func<double>? grillAlarmDelayProvider = null)
     {
         _bus = bus;
         // 四个无参政策值收口库 PolicySource（构造签名不变——provider 仍按原
@@ -366,6 +412,7 @@ public sealed class SlotCuringMachine : IDisposable
         _resetMode = new PolicySource<GrillAlarmResetMode>(resetModeProvider, GrillAlarmResetMode.Auto);
         _grillPolarity = new PolicySource<GrillSignalPolarity>(grillPolarityProvider, GrillSignalPolarity.BlockedOff);
         _grillAlarmEnabled = new PolicySource<bool>(grillAlarmEnabledProvider, true);
+        _grillAlarmDelay = new PolicySource<double>(grillAlarmDelayProvider, 0d);
         _loadPendingProvider = loadPendingProvider;
         _resumeBaselineProvider = resumeBaselineProvider;
         // 灯写执行器换库（V0.0.106）：apply 走 WriteLampThroughBus（异常记
@@ -452,6 +499,13 @@ public sealed class SlotCuringMachine : IDisposable
             {
                 var rt = GetOrAdd(key.Rack, key.Level);
                 bool blocked = IsBlocked(e.State, Polarity());
+                // 【监控 V0.0.127】每次光栅信号变化都记一条原始读数（侧别 + ON/OFF
+                // + 挡/空解释 + 当前双侧摘要）——排查误报根因的第一手数据。
+                // 【延时 V0.0.127】同步维护遮挡起点/清零（报警延时的计时基准）。
+                DateTimeOffset now = _clock();
+                LogGrillSignalChange(rt, key.Rack, key.Level,
+                    key.Role == IoPointRole.RackLightL ? "左侧" : "右侧", e.State, now);
+                ObserveGrill(rt, key.Rack, key.Level, now);
                 if (!blocked)
                 {
                     if (rt.Phase == SlotPhase.WaitingGate && GrillClear(key.Rack, key.Level))
@@ -482,7 +536,7 @@ public sealed class SlotCuringMachine : IDisposable
                     }
                 }
                 else if (rt.Phase == SlotPhase.Curing && !rt.AlarmGrill && AlarmEnabled() &&
-                         !LoadPending(key.Rack, key.Level))
+                         !LoadPending(key.Rack, key.Level) && GrillAlarmDue(rt, now))
                 {
                     // 两个静默闸（任一成立即不报警，零写灯零日志）：
                     // ① 【报警总开关 V0.0.90】关闭态：被挡边沿吞掉；重开开关后
@@ -491,6 +545,8 @@ public sealed class SlotCuringMachine : IDisposable
                     // ② 【上料抑制 V0.0.97】该库位正在上料（货还没上完，手挡
                     //    光栅是正常动作）——抑制解除（上料确认）后由 Pump 补报
                     //    兜底按快照补报，不至于漏报。
+                    // ③ 【报警延时 V0.0.127】被挡持续时长未达阈值 → 本次不报，
+                    //    等 Pump 每秒拍判定到期再报（短暂掠过不算异常）。
                     SetGrillAlarm(rt, key.Rack, key.Level, on: true);
                 }
             }
@@ -509,6 +565,9 @@ public sealed class SlotCuringMachine : IDisposable
                 switch (rt.Phase)
                 {
                     case SlotPhase.Curing when rt.StartedAt is { } start:
+                        // 【延时 V0.0.127】每拍维护遮挡起点/清零（光栅边沿丢失时
+                        // 靠这里建立起点），并取本拍"被挡"状态供补报判定。
+                        bool blockedNow = ObserveGrill(rt, slot.Rack, slot.Level, now);
                         int elapsed = (int)(now - start).TotalMinutes;
                         if (elapsed >= rt.TotalMinutes)
                         {
@@ -551,7 +610,7 @@ public sealed class SlotCuringMachine : IDisposable
                             EnsureLamp(slot.Rack, slot.Level, IoPointRole.LampYellow, false);
                             EnsureLamp(slot.Rack, slot.Level, IoPointRole.LampGreen, false);
                         }
-                        else if (!GrillClear(slot.Rack, slot.Level) && AlarmEnabled() &&
+                        else if (blockedNow && GrillAlarmDue(rt, now) && AlarmEnabled() &&
                                  !LoadPending(slot.Rack, slot.Level))
                         {
                             // 【报警总开关 V0.0.90】重开开关的补报兜底：关闭期间被挡的
@@ -560,6 +619,8 @@ public sealed class SlotCuringMachine : IDisposable
                             // ：计时中被挡=该报警）。关闭态走到这里=继续静默零网络写。
                             // 【上料抑制 V0.0.97】上料中同样静默：抑制解除（上料确认）
                             // 后的下一拍，这里会按快照把漏掉的报警补上——不漏报。
+                            // 【报警延时 V0.0.127】遮挡持续时长未达阈值 → 本拍不报，
+                            // 下一拍再判（阈值到点即报，不漏报）。
                             SetGrillAlarm(rt, slot.Rack, slot.Level, on: true);
                         }
                         else
@@ -1071,10 +1132,15 @@ public sealed class SlotCuringMachine : IDisposable
         if (realEdge)
             CuringStarted?.Invoke(rack, level); // 过账进站挂点（Start 口径，Poster 内按配置取舍）
         // 开计时即复核光栅：门控关（GrillGate=false）的现场人手也可能恰好在架内，
-        // 计时一开始就"被挡"——按报警语义立即亮红（SetGrillAlarm 内有状态去重，
+        // 计时一开始就"被挡"——按报警语义处理（SetGrillAlarm 内有状态去重，
         // 正常门控放行路径此刻光栅已让空，走到这里必然零操作）。
         // 【上料抑制 V0.0.97】正在上料的库位不报（手挡光栅是上料正常动作）。
-        if (!GrillClear(rack, level) && AlarmEnabled() && !LoadPending(rack, level))
+        // 【报警延时 V0.0.127】本轮计时从零起算遮挡时长（不继承上一轮）：
+        // 被挡但未达阈值 → 先不报，由 Pump 每秒拍到期再报（阈值 0=立即，老行为不变）。
+        rt.GrillBlockedSince = null;
+        DateTimeOffset now = _clock();
+        bool blockedAtStart = ObserveGrill(rt, rack, level, now);
+        if (blockedAtStart && AlarmEnabled() && !LoadPending(rack, level) && GrillAlarmDue(rt, now))
             SetGrillAlarm(rt, rack, level, on: true); // 报警总开关关则静默（V0.0.90）
         RequestPersist(); // 状态变化落盘（开关开时；锁内置标志，锁外 FlushPersist 写盘）
         RefreshMachineBeacon(); // 机台塔灯同步：新仓位开计时，全机聚合即时跟随（黄/红）
@@ -1102,6 +1168,8 @@ public sealed class SlotCuringMachine : IDisposable
         // 报警态随取件一并消除（人手在架内直接端走托盘的场景）：红灯也让位，
         // 与黄绿同批灭灯——不额外记"复位"日志，取件日志（下方 note）已是本边沿。
         rt.AlarmGrill = false;
+        // 【V0.0.127】取件即结束本轮遮挡计时（下次开计时从零起算，不继承旧时长）。
+        rt.GrillBlockedSince = null;
         EnsureLamp(rack, level, IoPointRole.LampRed, false);
         EnsureLamp(rack, level, IoPointRole.LampYellow, false);
         EnsureLamp(rack, level, IoPointRole.LampGreen, false);
@@ -1402,6 +1470,100 @@ public sealed class SlotCuringMachine : IDisposable
     }
 
     /// <summary>
+    /// 光栅报警延时（秒，V0.0.127）：0=立即报警（老行为）；&gt;0=被挡持续达到
+    /// 该时长才报警。读政策源（每拍现取，换策略/激活后下一拍生效）；
+    /// provider 缺位/异常/负数/非数一律回 0=立即报警（安全侧：宁可多报不可漏报）。
+    /// </summary>
+    private double AlarmDelaySeconds()
+    {
+        double v = _grillAlarmDelay.CurrentOrDefault();
+        if (double.IsNaN(v) || double.IsInfinity(v) || v < 0) return 0d;
+        return v;
+    }
+
+    /// <summary>报警延时的人话文本（进日志/界面）：0=立即，否则"X 秒"。</summary>
+    private string DelayText() =>
+        AlarmDelaySeconds() <= 0 ? "立即" : AlarmDelaySeconds().ToString("0.#") + " 秒";
+
+    /// <summary>
+    /// 观测光栅状态并维护"被挡持续计时"（V0.0.127，报警延时的计时基准）。
+    /// 返回当前是否被挡（以快照为准——总线契约：边沿处理时快照已含本次边沿值）。
+    /// ① 只在**计时中**（SlotPhase.Curing）计时：门控等待/放行待取/空闲相位
+    ///    人手伸入是正常动作，不计遮挡时长；且非计时相位会把起点清零——
+    ///    避免"开计时那一刻沿用上一轮旧起点"导致刚开计时就报警。
+    /// ② 首次观测到被挡 → 记 GrillBlockedSince + 记一条"遮挡开始"日志；
+    /// ③ 让空 → 清零起点 + 记一条"恢复让空"日志（带遮挡时长；未达阈值时
+    ///    明说"忽略"——这一行就是现场判定"这次误报是掠过还是真有人"的依据）。
+    /// </summary>
+    private bool ObserveGrill(SlotRuntime rt, int rack, int level, DateTimeOffset now)
+    {
+        bool blocked = !GrillClear(rack, level);
+        if (rt.Phase != SlotPhase.Curing)
+        {
+            // 非计时相位：只清零起点（不记遮挡日志——不是异常）。
+            rt.GrillBlockedSince = null;
+            return blocked;
+        }
+        if (blocked)
+        {
+            if (rt.GrillBlockedSince is null)
+            {
+                rt.GrillBlockedSince = now;
+                _log($"架{rack}层{level} 光栅遮挡开始（{GrillSideText(rack, level)}），" +
+                    $"持续满 {DelayText()} 才报警");
+            }
+        }
+        else if (rt.GrillBlockedSince is { } since)
+        {
+            rt.GrillBlockedSince = null;
+            double seconds = (now - since).TotalSeconds;
+            if (!rt.AlarmGrill)
+            {
+                _log($"架{rack}层{level} 光栅恢复让空（遮挡持续 {seconds:F1} 秒，" +
+                    (seconds + 0.0001 < AlarmDelaySeconds()
+                        ? $"未达报警延时阈值 {DelayText()}，忽略"
+                        : "已达报警延时阈值")
+                    + "）");
+            }
+        }
+        return blocked;
+    }
+
+    /// <summary>
+    /// 报警延时是否已到（V0.0.127）：阈值 0=立即（老行为）；否则要求
+    /// "被挡持续时长 ≥ 阈值"。被挡起点由 ObserveGrill 维护。
+    /// </summary>
+    private bool GrillAlarmDue(SlotRuntime rt, DateTimeOffset now)
+    {
+        double delay = AlarmDelaySeconds();
+        if (delay <= 0) return true;
+        if (rt.GrillBlockedSince is not { } since) return false;
+        return (now - since).TotalSeconds >= delay;
+    }
+
+    /// <summary>
+    /// 光栅信号变化监控日志（V0.0.127）：每次 DI 变化记一条（侧别 + 原始 ON/OFF
+    /// + 按当前极性的挡/空解释 + 当前双侧摘要）——排查误报根因的第一手数据
+    /// （是物料掠过、是对位漂移、还是线路抖动，日志一眼可分）。
+    /// 防刷屏：同一仓位 1 秒内的连续变化合并计数（不逐条记），窗口满再记一条
+    /// 明细 + 一条"短时间内 N 次变化"汇总（抖动本身是诊断信息，按秒聚合而不是丢弃）。
+    /// </summary>
+    private void LogGrillSignalChange(SlotRuntime rt, int rack, int level,
+        string side, bool raw, DateTimeOffset now)
+    {
+        string semantics = IsBlocked(raw, Polarity()) ? "被挡" : "让空";
+        rt.GrillLogWindowCount++;
+        if (rt.GrillLogWindowAt is { } w && (now - w).TotalSeconds < 1.0)
+            return; // 聚合窗口内：只计数不逐条记（窗口满时统一汇总）
+        if (rt.GrillLogWindowAt is not null && rt.GrillLogWindowCount > 1)
+            _log($"架{rack}层{level} 光栅信号抖动：短时间内 {rt.GrillLogWindowCount} 次变化（已合并，不逐条记录）");
+        rt.GrillLogWindowAt = now;
+        rt.GrillLogWindowCount = 1;
+        _log($"架{rack}层{level} 光栅信号变化：{side} 原始={(raw ? "ON" : "OFF")}" +
+            $"（按当前极性={semantics}），当前 {GrillSideText(rack, level)}");
+    }
+
+    /// <summary>
     /// 光栅报警收口（V0.0.63 客户口径"固化计时不需要变化，报警复位就可以"）：
     /// 仅 Curing 相位有意义。亮起：红灯独亮（黄绿灭——三色灯"红=禁止靠近"现场
     /// 语义）+ 一条边沿日志；复位：红灯灭、黄灯复亮 + 一条边沿日志。报警态
@@ -1426,7 +1588,13 @@ public sealed class SlotCuringMachine : IDisposable
             EnsureLamp(rack, level, IoPointRole.LampRed, true);
             EnsureLamp(rack, level, IoPointRole.LampYellow, false);
             EnsureLamp(rack, level, IoPointRole.LampGreen, false);
-            _log($"架{rack}层{level} 光栅被挡（人手伸入），报警（红灯），计时继续");
+            // 【V0.0.127】报警日志带遮挡持续时长——现场一眼看出"这次是真有人
+            // 停留了 N 秒"还是"刚好卡在阈值上"（误报排查的关键信息）。
+            double blockedSeconds = rt.GrillBlockedSince is { } since
+                ? (_clock() - since).TotalSeconds
+                : 0;
+            _log($"架{rack}层{level} 光栅被挡（人手伸入），报警（红灯），计时继续" +
+                (blockedSeconds > 0.05 ? $"（遮挡持续 {blockedSeconds:F1} 秒）" : ""));
             GrillAlarmRaised?.Invoke(rack, level);   // 报警边沿（追溯库打标记用）
         }
         else

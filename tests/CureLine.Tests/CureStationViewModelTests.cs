@@ -351,6 +351,11 @@ public class CureStationViewModelTests
         vm.DeviceName = "测试B";
         vm.AddDeviceCommand.Execute(null);          // 设备2（选中态）：TestAll 会把编辑区值刷进它
         Assert.Equal(2, vm.Devices.Count);
+        // 【V0.0.127 修测试脆弱点】AddDevice 只带 Name+Ip → 新设备端口是缺省 502，
+        // 且选中后编辑区被回显成 502——不显式改回"必然拒绝"的端口 1，本用例会去真连
+        // 本机 502（并行跑时若别的用例正占着 502 就会连上 → 偶发红）。两台都锁死端口 1。
+        vm.Devices[1].Port = 1;
+        vm.EditDevicePort = "1";
 
         vm.TestAllCommand.Execute(null);
         // 逐台后台跑（每台连接拒绝快速失败），轮询等 IsTesting 落回 false
@@ -2716,6 +2721,67 @@ public class CureStationViewModelTests
         var reopened = new CureStation.ViewModels.CuringPolicyViewModel(fake);
         Assert.True(reopened.IsGrillNormallyOpen);
         Assert.False(reopened.IsGrillNormallyClosed);
+    }
+
+    // ---------- 光栅报警延时（V0.0.127：被挡持续达到阈值才报警；策略字段，
+    //            随保存/激活落库；缺省 1 秒=行业常规，0=立即=老行为） ----------
+
+    [Fact(DisplayName = "策略窗：光栅报警延时缺省 1 秒，可编辑、非法回弹、随策略落库")]
+    public void PolicyVm_GrillAlarmDelay_DefaultsOneSecond_EditableAndSaved()
+    {
+        using var scope = new TestScope();
+        EnsureConfigDir();
+        var fake = new FakeCureDialogService();
+        var vm = new CureStation.ViewModels.CuringPolicyViewModel(fake);
+
+        // 缺省 = 行业常规 1.0 秒（0 = 立即报警 = 老行为）
+        Assert.Equal("1", vm.EditGrillAlarmDelayText);
+
+        // 编辑：只改草稿
+        vm.EditGrillAlarmDelayText = "2.5";
+        Assert.Equal("2.5", vm.EditGrillAlarmDelayText);
+
+        // 非法输入回弹上一个有效值（不弹窗打断编辑）
+        vm.EditGrillAlarmDelayText = "abc";
+        Assert.Equal("2.5", vm.EditGrillAlarmDelayText);
+
+        // 越界同样回弹（0~60 秒）
+        vm.EditGrillAlarmDelayText = "999";
+        Assert.Equal("2.5", vm.EditGrillAlarmDelayText);
+
+        // 【仅保存】落策略库字段（随策略走，不写全局 ini）
+        vm.SaveCommand.Execute(null);
+        var loaded = CuringPolicyStore.Load();
+        Assert.NotNull(loaded);
+        Assert.Equal(2.5, loaded!.Policies[0].GrillAlarmDelaySeconds);
+
+        // 重开回显激活策略的延时
+        var reopened = new CureStation.ViewModels.CuringPolicyViewModel(fake);
+        Assert.Equal("2.5", reopened.EditGrillAlarmDelayText);
+    }
+
+    [Fact(DisplayName = "策略窗：换选中策略整套光栅口径回显（含报警延时）")]
+    public void PolicyVm_GrillAlarmDelay_SwitchPolicy_RestoresWholeSet()
+    {
+        using var scope = new TestScope();
+        EnsureConfigDir();
+        var book = new CuringPolicyBook
+        {
+            Policies =
+            {
+                new CuringPolicy { Name = "自定义", GrillAlarmDelaySeconds = 1.0 },
+                new CuringPolicy { Name = "慢判", GrillAlarmDelaySeconds = 3.0 },
+            },
+            ActiveName = "自定义",
+        };
+        CuringPolicyStore.Save(book);
+        var vm = new CureStation.ViewModels.CuringPolicyViewModel(new FakeCureDialogService());
+
+        Assert.Equal("1", vm.EditGrillAlarmDelayText);
+
+        // 换选 → 延时跟整套光栅口径一起换，不停留在上一策略
+        vm.SelectedPolicy = vm.Policies.First(p => p.Name == "慢判");
+        Assert.Equal("3", vm.EditGrillAlarmDelayText);
     }
 
     // ---------- 报警总开关（V0.0.90：策略窗光栅带"光栅报警"滑块——开=报警

@@ -20,7 +20,7 @@
   过账，原名 PlcMesBridge，V0.0.21 改名定名）+ `Tests` xUnit，见 `CureLine.slnx`；
   两程序可分机部署，拆分设计见 `docs/重构设计_20261028.md`）
 - 通讯子模块 **`extern/kaleidoscope`**（git submodule，net472，零改动直接引用，
-  详见"子模块"节；当前锁 **V2.11.2**）；机台 Modbus 通讯用其 `libs/HslCommunication.dll`
+  详见"子模块"节；当前锁 **V2.11.7**）；机台 Modbus 通讯用其 `libs/HslCommunication.dll`
   （12.6.0，公司已购，不从 NuGet 另引）；授权复用子模块 `HslAuthorization`（`hsl.dat`，
   见"机密红线"）；**软件授权核（V2.10.10 起）在原生 DLL `KxSecurityNative.dll`**
   （V2.11.0 起源码在子模块 `native/KxSecurityNative/`，由子模块 `Tools/build-native.ps1`
@@ -106,8 +106,20 @@
     走 ConfuserEx 不接入）；`harden-release.ps1` 加 `-SkipNative`（宿主自行构建/签名 native 后复用）
     与 `-AllowRenamedPublicApi`（全量改名宿主跳过 `LicenseGate` 正向断言）；`build-native.ps1`
     stamp 改「源指纹 + 产物 SHA256」两行（修 Debug/Release 共用 `-OutDir` 增量误跳过）；
-    `Tools/obfuscate.xml` 加 `UseUnicodeNames=true`（公开 API 名仍 ASCII 保留）。CureLine
-    当前调用参数（`-ForceNative`，不传新开关）不变。
+    `Tools/obfuscate.xml` 加 `UseUnicodeNames=true`（公开 API 名仍 ASCII 保留）。
+    **V2.11.5~V2.11.7（V0.0.127 宿主适配）**：① 托管侧新增独立完整性校验
+    `IntegrityGuard`——**Release 构建下缺 `integrity.dat`／清单缺 `VERSION` 行／验签不过
+    一律判未激活**（软件激活不了）；② 完整性签名密钥与激活码私钥**分离**
+    （`IntegritySigner keygen` 生成 DPAPI 保护的专属密钥对，公钥入库、私钥不入库）；
+    ③ **完整性校验按项目隔离**（V2.11.7）：清单 header 与验签公钥支持构建期注入
+    （库 csproj 读 `$(KxIntegrityInjected)`/`$(KxIntegrityHeader)`/`$(KxIntegrityPubKeyB64)`
+    生成 `KxIntegrityConfig.cs`；不注入则回落历史公钥，其它宿主零影响）。
+    **CureLine 口径**：header=`CURELINE-INTEGRITY-V1`、公钥=`tools/integrity-pubkey.txt`
+    （入库，非秘密）、完整性签名私钥=`tools/LicenseIssuer/tools/IntegrityKey`
+    （DPAPI，只在签发机，绝不入库/不入包）、与激活码私钥 `LicenseSignKey.dat` 分离；
+    `tools/build.ps1` 四处同源（子模块构建注入 → guard native 构建注入 → 清单写
+    `VERSION` 行 → 复核），测试工程 csproj 的 `AfterBuild` 自动重签测试目录清单
+    （`tools/gen_test_integrity.ps1`）。⚠️ 换钥后现场必须**整包替换**（新程序验旧包清单失败）。
   **发布唯一入口**=`tools/build.ps1 -Configuration Release -Pack`（见构建段）。
   若将来引用失效，备选才是按 kaleidoscope AGENTS 迁移方案给它加
   `net8.0-windows` 多目标——那是跨仓库大动作，需用户明确批准。
@@ -183,7 +195,7 @@
 5. **SQL 一律参数化**：禁止字符串拼接 SQL（老项目残留的拼接只允许在
    `CureRecordStore` 内的固定语句，新增查询必须 `@参数`）。
 6. **改动后必须构建 + 测试全绿**：`dotnet build` 0 警告 0 错误，
-   `dotnet test` 713/713（V0.0.117 全量；V0.0.34~96 各轮增量明细见各版本
+   `dotnet test` 720/720（V0.0.117 全量；V0.0.34~96 各轮增量明细见各版本
    CHANGELOG——基线此后只增不减，V0.0.62 授权真源收口 kaleidoscope：删
    宿主授权注入类语义用例 −21，重写编解码/era/门禁接线 +13，补真私钥
    激活链 +3，净减 5；V0.0.63 光栅报警链 +8，V0.0.64 总线时序契约+光栅
@@ -209,13 +221,19 @@
    V0.0.124 子模块升 V2.11.2 加固工具链通用化（宿主无代码改动，用例数不变），
    全量基线仍按实测 690 记；V0.0.125 原库位禁回适用范围（消死锁）+ 库位绑定管理
    （解绑两类 + 待放回解除）新增 18 例，全量基线按实测 708 记；V0.0.126 自绘确认框
-   VM（ConfirmDialogTests 4 例）+ 追溯库惰性建表 1 例，净增 5 至 713，全量基线按实测 713 记）；
+   VM（ConfirmDialogTests 4 例）+ 追溯库惰性建表 1 例，净增 5 至 713，全量基线按实测 713 记；
+   V0.0.127 子模块升 V2.11.7 混淆加固适配 + 光栅报警延时（Core 状态机 5 例 +
+   策略窗 VM 2 例），净增 7 至 720，全量基线按实测 720 记）；
    禁止交付编译不过/测试不过的代码。
 7. **机密红线**：`hsl.dat`（HSL 授权）只放 exe 同目录，已 ignore，
    **不得入库、不得外泄、不得写进任何文档**；源码禁止出现授权码明文。
    **`LicenseSignKey.dat`（软件激活签名私钥）** 只留厂商签发工具目录，已
    ignore——丢失=已发激活码全部作废，外泄=可伪造任意激活码；禁止入库、
-   外发、打进部署包。**授权状态文件 `MainSetting\LicenseState.ini`**
+   外发、打进部署包。**`tools/IntegrityKey`（完整性清单签名私钥，V0.0.127
+   起与激活码私钥分离）** 同样只留厂商签发工具目录且已 ignore——丢失=无法再签
+   `integrity.dat`（发不出包），外泄=可伪造完整性清单；公钥
+   `tools/integrity-pubkey.txt` 是公钥非机密、可入库。
+   **授权状态文件 `MainSetting\LicenseState.ini`**
    （含激活记录，机密数据）也已 ignore。真激活码不得写进项目文档/仓库。
 8. **配置样例同步**：新增配置键必须同步改 `config.sample.ini` + `AppConfig`
    缺省值（ini 自愈依赖缺省值，漏了现场起不来）。
@@ -417,13 +435,17 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Configuration Release 
 
 # 全量构建（0 警告 0 错误）
 dotnet build CureLine.slnx --nologo
-# 全量测试（713/713 全绿，串行，约 30s；含本地 HttpListener 桩 MES 端到端
+# 全量测试（720/720 全绿，串行，约 30s；含本地 HttpListener 桩 MES 端到端
 #   + 模拟链路 VM 全链路用例：按钮→注入→扫触发→POST 内置桩→回写→观测
 #   + 授权 18 例——其中真私钥激活链 3 例依赖 tools/LicenseIssuer 私钥，
 #   无钥环境自动跳过；Release 配置同样全绿，测试项目随 $(Configuration)
 #   引用子模块同配置产物并通过 BuildNativeSecurity/Content 自动带入同配置
 #   KxSecurityNative.dll（plain，普通测试无需 integrity.dat），Debug-only 兜底设置
 #   在 LicenseTests 里用 #if DEBUG 收口）
+#   【V0.0.127】测试输出目录的完整性清单由测试工程 csproj 的 AfterBuild 自动重签
+#   （tools/gen_test_integrity.ps1：清单按产物 SHA256 签，构建改哈希即失效；
+#    Release 下托管侧独立完整性校验缺清单一律判未激活——签名私钥缺失的机器上
+#    Release 测试会红，属预期，Release 测试需在签发机跑）
 dotnet test tests/CureLine.Tests/CureLine.Tests.csproj --nologo
 # 原生授权核单独构建（授权相关改动后；csproj 的 BuildNativeSecurity 目标会自动调它；
 #   真源在子模块 Tools\build-native.ps1，加 -ReleaseGuard 可单独出 guard 版）
@@ -710,14 +732,32 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   放行，累计正好 24h）。宿主接线=扫码会话 `GetResumeBaselineMinutes`（见扫码
   绑定语义②⑨）；开计时日志带"续接：前段已固化 X，本次累计 Y"。
 
-  **光栅四项统一跟随策略（V0.0.96 用户拍板"不要出现某一个不跟随策略"）**：
+  **光栅五项统一跟随策略（V0.0.96 用户拍板"不要出现某一个不跟随策略"；
+  V0.0.127 加第五项"报警延时"）**：
   门控 `GrillGate` / 报警总开关 `GrillAlarmEnabled` / 信号极性 `GrillPolarity`
-  / 报警解除 `GrillResetMode` 全部是 `CuringPolicy` 字段，随策略保存/激活/
+  / 报警解除 `GrillResetMode` / **报警延时 `GrillAlarmDelaySeconds`（秒，缺省 1.0）**
+  全部是 `CuringPolicy` 字段，随策略保存/激活/
   套用整组切换；策略窗只编辑草稿（保存/激活才落库），运行期状态机与主窗
   编排器读激活策略（`MainViewModel.GetActivePolicy`），策略窗 XAML 文案
   统一"随策略保存，激活后生效"。**不再有任何光栅全局 ini 键**——旧
   `[setting] GrillAlarmResetMode` / `GrillSignalPolarity` / `GrillAlarmEnabled`
   三键与其静态中枢类均已删除，勿再加回。
+
+  **⑪ 光栅报警延时（V0.0.127，现场误报反馈）**：被挡**持续**达到阈值才报警
+  （0=立即=老行为；Core 独立/测试缺省=0，程序①现场=策略值，缺省 **1.0 秒**=
+  行业常规：光栅本体响应 10~30ms、抖动/掠过 0.2~0.5s，监控型光栅防误报常规
+  0.5~1s）。状态机口径：`SlotRuntime.GrillBlockedSince` 记遮挡起点（首次观测到
+  被挡置位、让空清零、再次被挡重新计时）；边沿与 Pump 两条报警路径统一走
+  `GrillAlarmDue`；**门控闸不加延时**（托盘到位要光栅让空才计时是工艺防呆）。
+  状态机经 `grillAlarmDelayProvider`（构造末位参数）注入，宿主接
+  `GetActivePolicy()?.GrillAlarmDelaySeconds`。策略窗光栅条新增【延时】秒输入
+  （0~60，非法回弹），校验器加范围校验（>60s 等于关报警，不许落盘）。
+
+  **⑫ 光栅信号监控日志（V0.0.127，与延时同批）**：每次光栅 DI 变化记一条原始
+  读数（侧别 + 原始 ON/OFF + 按当前极性的挡/空解释 + 当前双侧摘要）；同仓位
+  1 秒内连续变化合并计数（防刷屏，铁律 4）；遮挡开始/恢复让空各记一条并带遮挡
+  时长（短暂遮挡明写"未达报警延时阈值，忽略"），报警日志带"遮挡持续 N 秒"
+  → 现场看日志即可判定误报根因（物料掠过/对位漂移/线路抖动/真有人）。
 
   改流程先改 `SlotCuringMachine` 头注释与
   `SlotCuringMachineTests` 断言。
