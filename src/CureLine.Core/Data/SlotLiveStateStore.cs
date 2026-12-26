@@ -152,6 +152,14 @@ public sealed class SlotLiveStateStore
     /// <summary>老库迁移标记（app_meta 键）：做过一次追溯流水→实时态迁移就不再做。</summary>
     public const string MigrationMetaKey = "slot_live_state_migrated_v1";
 
+    /// <summary>
+    /// 【V0.0.130】已迁移库的计时起点自愈标记（app_meta 键）：v1 迁移之后首次启动
+    /// 对追溯流水里仍在架的库位做一次"起点按最早绑定/开计时取较早者"修正与绑定补齐，
+    /// 修掉 V0.0.129 恢复竞态（首轮托盘边沿提前重计 24h 覆盖起点）留下的脏行；
+    /// 做完打标记，之后不再重复（避免干扰后续正常"先绑定后到位"的新轮次）。
+    /// </summary>
+    public const string StartFixMetaKey = "slot_live_state_start_fix_v1";
+
     private readonly SqliteHelper _db;
 
     /// <summary>写锁：同进程内写操作串行（SQLite 写锁是文件级的，避免 SQLITE_BUSY）。</summary>
@@ -351,6 +359,20 @@ public sealed class SlotLiveStateStore
     {
         EnsurePrepared();
         _db.SetMeta(MigrationMetaKey, "1");
+    }
+
+    /// <summary>【V0.0.130】已迁移库的计时起点自愈是否做过（app_meta 标记）。</summary>
+    public bool IsStartFixed()
+    {
+        EnsurePrepared();
+        return _db.GetMeta(StartFixMetaKey) == "1";
+    }
+
+    /// <summary>【V0.0.130】标记已迁移库的计时起点自愈已做完（之后不再做）。</summary>
+    public void MarkStartFixed()
+    {
+        EnsurePrepared();
+        _db.SetMeta(StartFixMetaKey, "1");
     }
 
     /// <summary>读一行 → 强类型（两处查询共用，避免字段映射分叉）。</summary>

@@ -161,6 +161,19 @@ public sealed class SlotLiveStateCoordinator
                         $"（{string.Join("、", migrated.Select(m => m.LocationCode))}）");
                 }
                 _store.MarkMigrated();
+                // 迁移刚按追溯建好（起点 = 追溯开计时时刻，缺失则最早绑定时刻兜底），
+                // 无需再做 V0.0.130 的起点自愈。
+                _store.MarkStartFixed();
+            }
+            else if (!_store.IsStartFixed())
+            {
+                // 【V0.0.130】已迁移库的一次性起点/绑定自愈：V0.0.129 首启时恢复数据
+                // 尚未就绪期间，首轮总线托盘边沿被当成"新到位"重计 24 小时（写库把
+                // curing_started_at 覆盖成启动时刻，甚至把绑定组写空）。这里对追溯
+                // 流水里仍在架（end_reason=0）的库位再对齐一次，把起点修回按最早
+                // 绑定/开计时倒推，绑定组被清空的补齐。只做一次（打标记）。
+                RepairMigratedStartsFromTrace(resolveMinutes);
+                _store.MarkStartFixed();
             }
 
             var rows = _store.LoadAll();
@@ -222,6 +235,84 @@ public sealed class SlotLiveStateCoordinator
             _restoreReady = true;
             onUiApply(new SlotBindingBook());
         }
+    }
+
+    /// <summary>
+    /// 【V0.0.130】已迁移库的一次性起点/绑定自愈（只在 v1 已迁移、v2 未自愈的升级首启调用）：
+    ///
+    /// 干什么：把 slot_live_state 的 Curing 行与追溯流水（仍在架 end_reason=0 的库位）对齐——
+    ///   · 起点取"追溯起点（真实开计时，缺失则最早绑定时刻兜底）"与库行现有起点的
+    ///     较早者——按入库/绑定时间倒推剩余时长；被 V0.0.129 恢复竞态覆盖成启动
+    ///     时刻的脏行由此修回；
+    ///   · 库行绑定组为空而追溯有未结束产品 → 按追溯补齐产品清单/绑定时刻/上料确认/
+    ///     口径/续接前段（竞态下 WriteSlot 抢先写出空绑定组时丢的数据）；
+    ///   · 追溯仍在架但实时态表缺该行 → 补插一行。
+    ///
+    /// 为什么只在升级首启做一次：之后现场正常"先扫码后放托盘"的新轮次绑定可能早于
+    /// 开计时（先绑后到位），若每次启动都按追溯取较早者会把起点提前（多算已固化）。
+    /// </summary>
+    private void RepairMigratedStartsFromTrace(Func<int, int, int> resolveMinutes)
+    {
+        var rebuilt = _store.BuildFromTrace(resolveMinutes);
+        if (rebuilt.Count == 0)
+            return;
+        var existing = _store.LoadAll().ToDictionary(r => (r.Rack, r.Level));
+        int fixedCount = 0;
+        foreach (var tr in rebuilt)
+        {
+            var key = (tr.Rack, tr.Level);
+            if (!existing.TryGetValue(key, out var row))
+            {
+                // 追溯仍在架但实时态表没这行 → 补插（正常不会发生，防竞态删行）。
+                if (tr.Codes.Count > 0 && tr.PhaseEnum == SlotPhase.Curing)
+                {
+                    _store.SaveSlot(tr);
+                    fixedCount++;
+                }
+                continue;
+            }
+            if (row.PhaseEnum != SlotPhase.Curing)
+                continue; // Done/Terminated 是运行期结果，不动
+
+            bool changed = false;
+            var curStart = SlotLiveStateStore.ParseTime(row.CuringStartedAt);
+            var trStart = SlotLiveStateStore.ParseTime(tr.CuringStartedAt);
+            if (trStart is { } earlier && (curStart == null || earlier < curStart))
+            {
+                string oldText = curStart.HasValue
+                    ? SlotLiveStateStore.FormatTime(curStart)
+                    : "（空）";
+                row.CuringStartedAt = SlotLiveStateStore.FormatTime(earlier);
+                changed = true;
+                _log?.Invoke(
+                    $"库位在架态起点自愈：架{row.Rack}层{row.Level} 固化起点 {oldText} → " +
+                    $"{row.CuringStartedAt}（按追溯最早绑定/开计时倒推）");
+            }
+            var trBound = SlotLiveStateStore.ParseTime(tr.BoundAt);
+            var curBound = SlotLiveStateStore.ParseTime(row.BoundAt);
+            if (trBound is { } b && (curBound == null || b < curBound))
+            {
+                row.BoundAt = tr.BoundAt;
+                changed = true;
+            }
+            if (row.Codes.Count == 0 && tr.Codes.Count > 0)
+            {
+                row.ProductCodes = tr.ProductCodes;
+                row.LoadConfirmedAt = tr.LoadConfirmedAt;
+                row.CureBasis = tr.CureBasis;
+                row.ResumePriorMinutes = tr.ResumePriorMinutes;
+                changed = true;
+                _log?.Invoke(
+                    $"库位在架态绑定补齐：架{row.Rack}层{row.Level} 自追溯恢复 {tr.Codes.Count} 个产品");
+            }
+            if (changed)
+            {
+                _store.SaveSlot(row);
+                fixedCount++;
+            }
+        }
+        if (fixedCount > 0)
+            _log?.Invoke($"库位在架态自愈：修正/补齐 {fixedCount} 个库位（V0.0.129 恢复竞态遗留）");
     }
 
     /// <summary>

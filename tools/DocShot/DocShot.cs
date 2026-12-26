@@ -307,13 +307,13 @@ public static class Program
         {
             DataContext = new CurePolicyVm(fake, racks, levels),
         };
-        // 演示选中联动（V0.0.57 用户拍板：套用目标可选 + 生效中徽标）：切到
-        // 预置"标准固化"——底部显示套用目标下拉（缺省「自定义」）+套用按钮；
-        // 列表里「自定义」行同时亮"生效中"徽标——两个新能力一屏看全。
+        // 演示选中联动（V0.0.130 恢复直给布局）：切到预置"标准固化"——底部只显
+        // 【套用为自定义策略（保存并激活）】（固定落到「自定义」）；列表里「自定义」
+        // 行同时亮"生效中"徽标。
         var polVm = (CurePolicyVm)pol.DataContext;
         polVm.SelectedPolicy = polVm.Policies.First(p => p.IsPreset);
-        // V0.0.74 光栅控制带演示开态：标志物点亮 + 开关"已启用" + 副文换门控口径，
-        // 一屏看全该条带能表达的三层信息（关态时图标压暗、文字换"到位即计时"）。
+        // V0.0.74 光栅控制带演示开态：标志物点亮 + 开关"启用" + 副文换门控口径，
+        // 一屏看全该条带能表达的三层信息（关态时图标压暗、文字换"禁用"）。
         polVm.EditGrillGate = true;
         Shot(pol, "cs-policy.png", 1000);
 

@@ -179,4 +179,46 @@ public class SlotLiveStateCoordinatorTests
         Assert.Equal(SlotPhase.Curing, source[(2, 2)].Phase);
         Assert.Equal(1440, source[(2, 2)].TotalMinutes);
     }
+
+    [Fact(DisplayName = "起点自愈_已迁移库被竞态重计后按追溯绑定时刻修回并补回绑定")]
+    public void RestoreOnStartup_RepairsPollutedStartFromTrace()
+    {
+        // V0.0.130 现场根因回归：V0.0.129 首启时恢复未就绪→首轮托盘边沿重计 24h，
+        // 把已迁移行的 curing_started_at 覆盖成启动时刻、绑定组写空。V0.0.130 首启
+        // （v1 已迁移、v2 未自愈）要按追溯流水仍在架行把起点修回最早绑定时刻并补绑定。
+        var (live, session, runtime, coordinator, dbPath) = NewCoordinator();
+        var trace = new SlotProductTraceStore(new SqliteHelper(dbPath));
+        trace.EnsureSchema();
+        var at = new DateTimeOffset(2026, 12, 26, 9, 16, 25, TimeSpan.FromHours(8));
+        trace.AddBound(1, 2, "SN-1", at);
+        trace.AddBound(1, 2, "SN-2", at.AddSeconds(5));
+        trace.MarkLoadConfirmed(1, 2, at.AddMinutes(10));
+
+        live.MarkMigrated(); // v1 已做完（老库已迁过）
+        live.SaveSlot(new SlotLiveState
+        {
+            Rack = 1, Level = 2,
+            ProductCodes = "[]",                       // 竞态 WriteSlot 写空
+            BoundAt = "",
+            LoadConfirmedAt = "",
+            Phase = nameof(SlotPhase.Curing),
+            CuringStartedAt = SlotLiveStateStore.FormatTime(at.AddHours(9)), // 被覆盖成启动时刻
+            PlannedMinutes = 1440,
+        });
+
+        SlotBindingBook? applied = null;
+        coordinator.RestoreOnStartup((r, l) => 1440, book => applied = book);
+
+        Assert.True(live.IsStartFixed());
+        var row = live.LoadSlot(1, 2)!;
+        Assert.Equal(at, row.StartedAt);                               // 起点修回最早绑定时刻
+        Assert.Equal(SlotLiveStateStore.FormatTime(at), row.BoundAt);
+        Assert.Equal(new[] { "SN-1", "SN-2" }, row.Codes.ToArray());   // 绑定补齐
+        Assert.NotNull(applied);
+        Assert.Single(applied!.Bindings);
+        Assert.Equal(new[] { "SN-1", "SN-2" }, applied.Bindings[0].ProductCodes.ToArray());
+        var source = coordinator.RestoreSource!;
+        Assert.Equal(at, source[(1, 2)].StartedAt);
+        Assert.Equal(1440, source[(1, 2)].TotalMinutes);
+    }
 }

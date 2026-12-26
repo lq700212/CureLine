@@ -2,6 +2,72 @@
 
 > VB 老项目复刻融合版，两程序拆分演进中。版本规则：关键行为变化即记一笔。
 
+## V0.0.130（2026-12-26，恢复竞态根治 + 起点自愈 + 启动弹 Owner 修复 + 策略窗恢复直给布局 + 蜂鸣器报警监听日志）
+
+- **背景（用户现场反馈）**：用 V0.0.129 新包加载现场老库（`slot_live_state` 尚不存在，
+  只有 `slot_product_trace` 31 条 `end_reason=0` 在架行，A02 13 件 / B03 18 件，
+  `curing_started_at` 全为空）后，主界面**仍从 24 小时重新倒计时**；同时现场启动
+  弹过 `程序遇到意外错误：无法将 Owner 属性设置为其本身`。
+- **① 恢复竞态根治（`SlotCuringMachine`，根因）**：
+  - 竞态链：`ModbusPointTableBus.PollOnce` 首轮扫描先发 `ConnectionChanged(true)`、
+    紧接着同拍发 `PointChanged` 托盘在架边沿；若此时后台恢复任务还没读完库
+    （`RestoreSource == null`），`ConnectionChanged` 触发的 `AlignFromSnapshot` 按
+    V0.0.129 就绪闸**延后**，但紧跟的 `PointChanged` 边沿走 `OnPointChanged →
+    OnTrayArrived` 直接把托盘当"新到位"从 24 小时重新开计时，并通过 `WriteSlot`
+    把 `slot_live_state.curing_started_at` 覆盖成启动时刻——恢复源被清零/覆盖。
+  - 修复：状态机新增 `_restorePending` 恢复闸（恢复数据未就绪期间托盘边沿静默，
+    等宿主读完库后统一 `AlignFromSnapshot`）；新增 `TryRestoreFromProvider`（恢复
+    已就绪但启动对齐时快照尚无该托盘——总线未连上/部分耦合器离线永远不会触发
+    `ConnectionChanged(true)`——首次托盘边沿按恢复记录续算）；新增 `_restoreSettled`
+    （本进程已处理过的库位后续离开再到位一律走新计时，旧恢复记录不复活）。
+    恢复记录合法性过滤抽出 `FilterRestoreRecords` 两路同源。
+- **② 已迁移库起点/绑定自愈（`SlotLiveStateStore` + `SlotLiveStateCoordinator`）**：
+  - 新增 `app_meta` 键 `slot_live_state_start_fix_v1`（`IsStartFixed`/`MarkStartFixed`）。
+    V0.0.129 现场首启被竞态覆盖成启动时刻的已迁移库，升级 V0.0.130 首启时按追溯
+    流水仍在架（`end_reason=0`）的库位再对齐一次：`Curing` 行固化起点取"追溯起点
+    （真实开计时，缺失则最早绑定时刻兜底）"与库行现起点的**较早者**（按入库/绑定
+    时刻倒推剩余时长）、绑定组被写空则补齐产品清单/绑定时刻/上料确认/口径/续接
+    前段、追溯仍在架但库行缺失则补插；只做一次（打标记）。
+  - 未迁移老库仍走原迁移分支（迁移完成同步打 v2 标记，不重复自愈）。
+- **③ 启动错误弹窗 `无法将 Owner 属性设置为其本身` 修复**：
+  - 根因：WPF 在 `Application.MainWindow == null` 时会把第一个构造的 `Window`
+    自动设为 `MainWindow`；若随后 `Owner = Application.Current.MainWindow`，目标恰
+    是自己就抛 `InvalidOperationException`（典型：主窗尚未赋值前 `MainViewModel`
+    构造里自愈/校验弹 `ConfirmWindow`）。
+  - `CureStation/DialogService` 新增 `Prep<T>`（对齐 CimGateway `Prep`）：排除自身
+    且仅挂当前可见窗口（已关闭的启动授权窗可能仍被 `Application.MainWindow` 引用）；
+    全部 16 处弹窗/单例窗 Owner 赋值统一改走 `Prep`；`ConfirmWindow` 无 Owner 时
+    `WindowStartupLocation=CenterScreen`。`App.OnStartup` 启动授权窗关闭后清
+    `MainWindow = null`。
+- **④ 工艺策略窗恢复直给布局**：
+  - 光栅带恢复 V0.0.127 延时落地前的**单行 9 列**（`94ceced^` 布局）+ 并入
+    【延时】秒数输入，撤回 V0.0.128 两行分组；`GrillSwitch`/`GrillSegment` 缩窄
+    （字号 12、内边距 8,5 / 10,5）、撤 MinWidth，`MinWidth=1180` 一行放得下；
+  - 开关文案三字→两字：门控 `禁用/启用`、报警 `关闭/开启`（XAML FallbackValue 与
+    VM 注释/测试断言同步）；
+  - 底部按钮恢复直给布局：删 `ApplyTargets`/`ApplyTargetName`/`SyncApplyTargets`/
+    `ApplyTemplateCommand`/`ApplyTemplate()` 与 XAML 套用目标下拉；预置选中单按钮
+    【套用为自定义策略（保存并激活）】→ `ApplyToCustomCommand`/`ApplyToCustom()`
+    固定落到「自定义」（整体覆盖参数并激活，不残留旧覆盖行）；非预置选中
+    【激活并生效】【仅保存】；预置拦截提示改【套用为自定义策略】口径。
+- **⑤ 蜂鸣器报警监听日志（用户要求：日志里能确认报警是否真实触发）**：
+  `SlotCuringMachine.WriteLampThroughBus` 写蜂鸣器（`IoPointRole.Buzzer`）时按写入
+  结果进业务日志（`LogBuzzerWrite`）：
+  - 报警触发：`机台蜂鸣器：报警长鸣 ON（写入成功）——报警已真实触发`；
+  - 报警解除：`机台蜂鸣器：报警解除 OFF（写入成功）`；
+  - 写入失败（蜂鸣器 DO 未绑定/耦合器离线）：`机台蜂鸣器：报警长鸣 ON 写入失败
+    （报警已报但蜂鸣器未动作；请查蜂鸣器 DO 绑定/耦合器在线，心跳将自动补写）`
+    / `报警解除 OFF 写入失败（蜂鸣器可能仍在响；心跳将自动补写）`；
+  - 去重：成功写入由 `DedupEffectSink` 记账稳态不重写；失败不记账会被逐拍补写，
+    同结果文案只打一次（不刷屏）；现场日志 grep `机台蜂鸣器` 即可核对。
+- **测试**：新增 6 例——`SlotCuringMachineTests` 5 例（恢复未就绪时首轮托盘边沿
+  不重计、就绪后空快照首次边沿按记录续算、恢复后离开再到位走新计时、蜂鸣器
+  报警/解除写入成功日志、蜂鸣器写入失败日志只记一次不刷屏）+
+  `SlotLiveStateCoordinatorTests` 1 例（已迁移库被竞态重计后按追溯绑定时刻修回并
+  补回绑定）；策略窗用例改写/删 1 例（`ApplyTemplateCommand`→`ApplyToCustomCommand`、
+  `PolicyVm_ApplyToCustom_TargetIsAlwaysCustom`；删 `ApplyTargets` 名单用例）。
+  全量基线 **735/735**（Debug 实测）。
+
 ## V0.0.129（2026-12-26，断电续算入库 + 绑定真源迁 SQLite）
 
 - **背景（用户现场反馈）**：现场关闭软件再打开，主界面正在固化计时的信息丢失——

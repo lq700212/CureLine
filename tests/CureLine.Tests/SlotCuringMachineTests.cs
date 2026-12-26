@@ -1281,6 +1281,98 @@ public class SlotCuringMachineTests
         }
     }
 
+    [Fact(DisplayName = "恢复未就绪_首轮托盘边沿不得重计（等对齐按记录续算）")]
+    public void Persist_PointEdgeWhileRestorePending_DoesNotRecount()
+    {
+        // V0.0.130 现场根因回归：ConnectionChanged(true) 触发对齐时恢复数据未就绪
+        // （延后），同一轮 PollOnce 紧跟的"托盘在架"边沿绝不能走 OnTrayArrived 重计。
+        var bus = new ScriptedPointBus();
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var logs = new List<string>();
+        Dictionary<(int, int), SlotRuntimeState>? source = null; // 恢复数据尚未就绪
+        var machine = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add,
+            restoreProvider: () => source);
+        bus.PointChanged += (_, e) => machine.OnPointChanged(e); // 宿主转发
+        using (machine)
+        {
+            machine.AlignFromSnapshot();          // 未就绪 → 整体延后
+            bus.SetInput(Tray(1, 1), true);       // 同一拍紧跟的首轮托盘在架边沿
+            Assert.Null(machine.GetStatus(1, 1)); // 不得按"新到位"开计时
+            Assert.DoesNotContain(logs, m => m.Contains("重新开始计时"));
+            Assert.DoesNotContain(logs, m => m.Contains("开始固化计时"));
+
+            // 宿主读完库：恢复记录就绪（30 分钟前开计时，共 60 分）→ 宿主重试对齐
+            source = new Dictionary<(int, int), SlotRuntimeState>
+            {
+                [(1, 1)] = new SlotRuntimeState(1, 1, SlotPhase.Curing,
+                    _now.AddMinutes(-30), 60, null),
+            };
+            machine.AlignFromSnapshot();
+            var status = machine.GetStatus(1, 1)!;
+            Assert.Equal(SlotPhase.Curing, status.Phase);
+            Assert.Equal(30, status.RemainMinutes); // 续算：断电 30 分钟已计入
+            Assert.Contains(logs, m => m.Contains("重启恢复"));
+        }
+    }
+
+    [Fact(DisplayName = "恢复已就绪但快照尚无托盘_首次托盘边沿按恢复记录续算")]
+    public void Persist_RestoreReady_FirstTrayEdgeRestoresFromRecord()
+    {
+        // 恢复数据已就绪，但启动对齐时快照里还没有托盘（总线未连上 / 部分耦合器
+        // 离线 → 永远不触发 ConnectionChanged(true)）——首次托盘边沿按记录续算，
+        // 不能从满时长重新计时。
+        var bus = new ScriptedPointBus();
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var logs = new List<string>();
+        var source = new Dictionary<(int, int), SlotRuntimeState>
+        {
+            [(1, 1)] = new SlotRuntimeState(1, 1, SlotPhase.Curing,
+                _now.AddMinutes(-20), 60, null),
+        };
+        var machine = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add,
+            restoreProvider: () => source);
+        bus.PointChanged += (_, e) => machine.OnPointChanged(e);
+        using (machine)
+        {
+            machine.AlignFromSnapshot();          // 快照里没有托盘 → 不处理任何仓位
+            Assert.Null(machine.GetStatus(1, 1));
+
+            bus.SetInput(Tray(1, 1), true);       // 首次看到托盘在架
+            var status = machine.GetStatus(1, 1)!;
+            Assert.Equal(SlotPhase.Curing, status.Phase);
+            Assert.Equal(40, status.RemainMinutes); // 续算：已固化 20 分钟
+            Assert.DoesNotContain(logs, m => m.Contains("重新开始计时"));
+        }
+    }
+
+    [Fact(DisplayName = "恢复记录消费后离开再到位_走新计时不复活旧记录")]
+    public void Persist_AfterRestoredTrayLeft_NewTrayStartsFresh()
+    {
+        var bus = new ScriptedPointBus();
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var logs = new List<string>();
+        var source = new Dictionary<(int, int), SlotRuntimeState>
+        {
+            [(1, 1)] = new SlotRuntimeState(1, 1, SlotPhase.Curing,
+                _now.AddMinutes(-20), 60, null),
+        };
+        var machine = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add,
+            restoreProvider: () => source);
+        bus.PointChanged += (_, e) => machine.OnPointChanged(e);
+        using (machine)
+        {
+            machine.AlignFromSnapshot();
+            bus.SetInput(Tray(1, 1), true);       // 首次边沿 → 按恢复记录续算（剩 40）
+            Assert.Equal(40, machine.GetStatus(1, 1)!.RemainMinutes);
+
+            bus.SetInput(Tray(1, 1), false);      // 托盘离开（恢复态结束）
+            Assert.Null(machine.GetStatus(1, 1));
+
+            bus.SetInput(Tray(1, 1), true);       // 新托盘到位（源里旧记录仍在，不得复活）
+            Assert.Equal(60, machine.GetStatus(1, 1)!.RemainMinutes); // 新计时满 60 分
+        }
+    }
+
     [Fact(DisplayName = "重启恢复_光栅仍被挡时重新报警")]
     public void RestoreRecord_GrillStillBlocked_ReraisesAlarm()
     {
@@ -1309,6 +1401,49 @@ public class SlotCuringMachineTests
         }
     }
 
+
+    [Fact(DisplayName = "蜂鸣器报警监听_报警触发与解除的写入结果进日志")]
+    public void BuzzerWrite_AlarmAndReset_LogsWriteResult()
+    {
+        var (bus, machine, logs) = Make(new CuringPolicy { Name = "T", GlobalMinutes = 60 });
+        using (machine)
+        {
+            bus.SetInput(Tray(1, 1), true);    // 开计时
+            bus.SetInput(GrillL(1, 1), true);  // 常开极性：ON=被挡 → 报警（红灯 + 蜂鸣长鸣）
+            Assert.Contains(logs, m => m.Contains("机台蜂鸣器") && m.Contains("报警长鸣 ON")
+                && m.Contains("写入成功") && m.Contains("报警已真实触发"));
+
+            bus.SetInput(GrillL(1, 1), false); // 让空 → 自动复位（蜂鸣停）
+            Assert.Contains(logs, m => m.Contains("机台蜂鸣器") && m.Contains("报警解除 OFF")
+                && m.Contains("写入成功"));
+        }
+    }
+
+    [Fact(DisplayName = "蜂鸣器报警监听_写入失败进日志且连续补写不刷屏")]
+    public void BuzzerWrite_Failure_LogsOnceNotSpam()
+    {
+        var bus = new ScriptedPointBus { WriteSucceeds = false };
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var logs = new List<string>();
+        var machine = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add,
+            grillPolarityProvider: () => GrillSignalPolarity.BlockedOn);
+        bus.PointChanged += (_, e) => machine.OnPointChanged(e);
+        using (machine)
+        {
+            bus.SetInput(Tray(1, 1), true);
+            bus.SetInput(GrillL(1, 1), true); // 被挡 → 报警，但写入全部失败
+            Assert.Contains(logs, m => m.Contains("机台蜂鸣器") && m.Contains("报警长鸣 ON 写入失败"));
+
+            int failCount = logs.Count(m => m.Contains("报警长鸣 ON 写入失败"));
+            Assert.Equal(1, failCount);
+            for (int i = 0; i < 5; i++)
+            {
+                _now = _now.AddSeconds(1);
+                machine.Pump(_now); // 失败不记账 → 每拍重试，但日志不得重复刷屏
+            }
+            Assert.Equal(failCount, logs.Count(m => m.Contains("报警长鸣 ON 写入失败")));
+        }
+    }
 
     /// <summary>可变策略源（热切换测试用的小盒子）。</summary>
     private sealed class Boxed<T>

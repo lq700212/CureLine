@@ -2062,7 +2062,7 @@ public class CureStationViewModelTests
     }
 
     [Fact]
-    public void PolicyVm_ApplyTemplate_DefaultTargetCustom_WritesAndActivates()
+    public void PolicyVm_ApplyToCustom_WritesAndActivates()
     {
         using var scope = new TestScope();
         EnsureConfigDir();
@@ -2071,12 +2071,11 @@ public class CureStationViewModelTests
         var fake = new FakeCureDialogService();
         var vm = new CureStation.ViewModels.CuringPolicyViewModel(fake);
 
-        // 选预置"快速固化"改参（现场改工艺时长的典型路径）；目标不动=缺省「自定义」
+        // 选预置"快速固化"改参（现场改工艺时长的典型路径）；【套用为自定义策略】固定落到「自定义」
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "快速固化");
         vm.EditGlobalMinutes = "90";
-        Assert.Equal("自定义", vm.ApplyTargetName);   // 套用目标缺省「自定义」（旧口径）
 
-        vm.ApplyTemplateCommand.Execute(null);
+        vm.ApplyToCustomCommand.Execute(null);
 
         Assert.True(vm.CloseDialog);
         var loaded = CuringPolicyStore.Load();
@@ -2093,7 +2092,7 @@ public class CureStationViewModelTests
     }
 
     [Fact]
-    public void PolicyVm_ApplyTemplate_ReplacesOverridesNotMerges()
+    public void PolicyVm_ApplyToCustom_ReplacesOverridesNotMerges()
     {
         using var scope = new TestScope();
         EnsureConfigDir();
@@ -2102,12 +2101,12 @@ public class CureStationViewModelTests
 
         // 第一次套用"分层固化"：自定义带上层覆盖
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "分层固化");
-        vm.ApplyTemplateCommand.Execute(null);
+        vm.ApplyToCustomCommand.Execute(null);
         Assert.Equal(90, vm.SelectedPolicy!.LevelMinutes[1]);
 
         // 第二次套用"快速固化"（无层覆盖）：自定义覆盖行整体替换，不残留
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "快速固化");
-        vm.ApplyTemplateCommand.Execute(null);
+        vm.ApplyToCustomCommand.Execute(null);
         Assert.Empty(vm.SelectedPolicy!.LevelMinutes);
         Assert.Equal("", vm.EditLevel2Min);                // 编辑区回显同步（无残留旧值）
 
@@ -2139,13 +2138,12 @@ public class CureStationViewModelTests
         Assert.False(healed.IsPreset);
         Assert.Equal(1440, healed.GlobalMinutes);
         Assert.Equal("自定义", vm.Policies[0].Name);   // 队首——激活名失效时 ResolveActive 兜底回它
-        // 套用目标名单也含「自定义」（恒可落点），选中维持原激活策略
-        Assert.Contains("自定义", vm.ApplyTargets);
+        // 自愈补回后选中维持原激活策略（【套用为自定义策略】的固定落点恒为「自定义」）
         Assert.Equal("标准固化", vm.SelectedPolicy!.Name);
     }
 
     [Fact]
-    public void PolicyVm_ApplyTemplate_AfterHeal_StillWorks()
+    public void PolicyVm_ApplyToCustom_AfterHeal_StillWorks()
     {
         using var scope = new TestScope();
         EnsureConfigDir();
@@ -2164,7 +2162,7 @@ public class CureStationViewModelTests
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "标准固化");
         vm.EditGlobalMinutes = "80";
 
-        vm.ApplyTemplateCommand.Execute(null);
+        vm.ApplyToCustomCommand.Execute(null);
 
         var loaded = CuringPolicyStore.Load();
         Assert.NotNull(loaded);
@@ -2173,7 +2171,7 @@ public class CureStationViewModelTests
     }
 
     [Fact]
-    public void PolicyVm_ApplyTemplate_BadNumberBlocks()
+    public void PolicyVm_ApplyToCustom_BadNumberBlocks()
     {
         using var scope = new TestScope();
         EnsureConfigDir();
@@ -2183,7 +2181,7 @@ public class CureStationViewModelTests
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "快速固化");
         vm.EditGlobalMinutes = "abc";
 
-        vm.ApplyTemplateCommand.Execute(null);
+        vm.ApplyToCustomCommand.Execute(null);
 
         Assert.False(vm.CloseDialog);
         Assert.Contains(fake.Calls, c => c.Contains("数字格式"));
@@ -2193,7 +2191,7 @@ public class CureStationViewModelTests
     }
 
     [Fact]
-    public void PolicyVm_ApplyTemplate_ToUserCreatedPolicy()
+    public void PolicyVm_ApplyToCustom_TargetIsAlwaysCustom()
     {
         using var scope = new TestScope();
         EnsureConfigDir();
@@ -2203,64 +2201,30 @@ public class CureStationViewModelTests
         var fake = new FakeCureDialogService();
         var vm = new CureStation.ViewModels.CuringPolicyViewModel(fake);
 
-        // 用户先自建"产线A工艺"，预置"快速固化"改参后套用到它（V0.0.57 需求②）
+        // 用户先自建"产线A工艺"；预置"快速固化"改参后点【套用为自定义策略】——
+        // V0.0.130 恢复直给布局：目标恒为「自定义」（不再有套用目标下拉），
+        // 用户自建策略不被牵动。
         vm.AddPolicyCommand.Execute(null);
         vm.EditName = "产线A工艺";
         vm.SaveCommand.Execute(null);   // 先落库（关闭链触发——仅保存入列表即可复用）
         Assert.Contains(vm.Policies, p => p.Name == "产线A工艺");
 
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "快速固化");
-        vm.ApplyTargetName = "产线A工艺";
         vm.EditGlobalMinutes = "75";
 
-        vm.ApplyTemplateCommand.Execute(null);
+        vm.ApplyToCustomCommand.Execute(null);
 
         Assert.True(vm.CloseDialog);
         var loaded = CuringPolicyStore.Load();
         Assert.NotNull(loaded);
-        Assert.Equal("产线A工艺", loaded!.ActiveName);     // 套用即激活目标
-        var target = loaded!.Policies.First(p => p.Name == "产线A工艺");
-        Assert.Equal(75, target.GlobalMinutes);            // 参数落到用户自建策略
-        Assert.False(target.IsPreset);
-        var custom = loaded!.Policies.First(p => p.Name == "自定义");
-        Assert.Equal(1440, custom.GlobalMinutes);          // 「自定义」不被牵动
-        Assert.Equal(60, loaded!.Policies.First(p => p.Name == "快速固化").GlobalMinutes);
-        Assert.Equal("产线A工艺", vm.SelectedPolicy!.Name);
-        Assert.Equal("产线A工艺", vm.ActiveName);
-    }
-
-    [Fact]
-    public void PolicyVm_ApplyTargets_ListsNonPresetAndDefaultsCustom()
-    {
-        using var scope = new TestScope();
-        EnsureConfigDir();
-        var fake = new FakeCureDialogService();
-        var vm = new CureStation.ViewModels.CuringPolicyViewModel(fake);
-
-        // 缺省库：非预置只有「自定义」→ 名单就一项，缺省选中它
-        var target = vm.ApplyTargets;
-        Assert.Single(target);
-        Assert.Equal("自定义", target[0]);
-        Assert.Equal("自定义", vm.ApplyTargetName);
-
-        // 用户自建（AddPolicy 即进名单，对象名还是"策略7"）→ 名单两项，选中不跳
-        vm.AddPolicyCommand.Execute(null);
-        Assert.Equal(2, vm.ApplyTargets.Count);
-        Assert.Contains("策略7", vm.ApplyTargets);
-        Assert.Contains("自定义", vm.ApplyTargets);
-        Assert.Equal("自定义", vm.ApplyTargetName);
-
-        // 改名保存（草稿名落库对象）→ 名单按库面刷新出新名
-        vm.EditName = "产线B工艺";
-        vm.SaveCommand.Execute(null);
-        Assert.Contains("产线B工艺", vm.ApplyTargets);
-        Assert.Equal("自定义", vm.ApplyTargetName);
-
-        // 删掉自建项 → 名单回退单项目标，选中仍「自定义」
-        vm.SelectedPolicy = vm.Policies.First(p => p.Name == "产线B工艺");
-        vm.RemovePolicyCommand.Execute(null);
-        Assert.Single(vm.ApplyTargets);
-        Assert.Equal("自定义", vm.ApplyTargetName);
+        Assert.Equal("自定义", loaded!.ActiveName);      // 套用即激活「自定义」
+        var custom = loaded.Policies.First(p => p.Name == "自定义" && !p.IsPreset);
+        Assert.Equal(75, custom.GlobalMinutes);          // 编辑值落到「自定义」
+        var userMade = loaded.Policies.First(p => p.Name == "产线A工艺");
+        Assert.Equal(1440, userMade.GlobalMinutes);      // 用户自建策略不被牵动
+        Assert.Equal(60, loaded.Policies.First(p => p.Name == "快速固化").GlobalMinutes);
+        Assert.Equal("自定义", vm.SelectedPolicy!.Name);
+        Assert.Equal("自定义", vm.ActiveName);
     }
 
     [Fact]
@@ -2322,7 +2286,7 @@ public class CureStationViewModelTests
         vm.SelectedPolicy = vm.Policies.First(p => p.Name == "标准固化");
         Assert.True(vm.SelectedIsPreset);
 
-        // 保存拦（出厂模板保持原样——出口只有"套用所选模板"）
+        // 保存拦（出厂模板保持原样——出口只有【套用为自定义策略】）
         vm.SaveCommand.Execute(null);
         Assert.False(vm.CloseDialog);
         Assert.Contains(fake.Calls, c => c.Contains("套用"));
@@ -2680,7 +2644,7 @@ public class CureStationViewModelTests
         Assert.True(vm.IsGrillNormallyClosed);
         Assert.False(vm.IsGrillAlarmEnabled);
         Assert.Contains("遮挡=OFF", vm.GrillSignalToolTip);
-        Assert.Equal("已关闭", vm.GrillAlarmSwitchText);
+        Assert.Equal("关闭", vm.GrillAlarmSwitchText);
     }
 
     // ---------- 光栅信号极性（V0.0.72：BlockedOn=遮挡 ON / BlockedOff=遮挡 OFF；
@@ -2796,12 +2760,12 @@ public class CureStationViewModelTests
 
         // 策略字段缺省 = 开启（用户拍板"默认开启报警"）
         Assert.True(vm.IsGrillAlarmEnabled);
-        Assert.Equal("已开启", vm.GrillAlarmSwitchText);
+        Assert.Equal("开启", vm.GrillAlarmSwitchText);
 
         // 切【关】：只改草稿 + 文字换口径，不写全局 ini（旧键已删）
         vm.IsGrillAlarmEnabled = false;
         Assert.False(vm.IsGrillAlarmEnabled);
-        Assert.Equal("已关闭", vm.GrillAlarmSwitchText);
+        Assert.Equal("关闭", vm.GrillAlarmSwitchText);
         Assert.Equal("", IniFile.ReadStr(
             AppPaths.ConfigIni, "setting", "GrillAlarmEnabled", ""));
 
@@ -2814,7 +2778,7 @@ public class CureStationViewModelTests
         // 重开回显关态
         var reopened = new CureStation.ViewModels.CuringPolicyViewModel(fake);
         Assert.False(reopened.IsGrillAlarmEnabled);
-        Assert.Equal("已关闭", reopened.GrillAlarmSwitchText);
+        Assert.Equal("关闭", reopened.GrillAlarmSwitchText);
     }
 
     // 注：旧 ini 键 GrillAlarmEnabled"只有显式 0 才算关"的解析语义已随全局键删除，
@@ -2830,19 +2794,19 @@ public class CureStationViewModelTests
         EnsureConfigDir();
         var vm = new CureStation.ViewModels.CuringPolicyViewModel(new FakeCureDialogService());
 
-        // 关（缺省）→ 按钮写"已关闭"、副文给"到位即计时"口径
+        // 关（缺省）→ 按钮写"禁用"、副文给"到位即计时"口径
         vm.EditGrillGate = false;
-        Assert.Equal("已关闭", vm.GrillGateSwitchText);
+        Assert.Equal("禁用", vm.GrillGateSwitchText);
         Assert.Contains("到位即开计时", vm.GrillGateDetailText);
 
         // 开 → 字面立即换（按钮即状态显示，副文给门控生效口径）
         vm.EditGrillGate = true;
-        Assert.Equal("已启用", vm.GrillGateSwitchText);
+        Assert.Equal("启用", vm.GrillGateSwitchText);
         Assert.Contains("让空", vm.GrillGateDetailText);
 
         // 回关（双向）
         vm.EditGrillGate = false;
-        Assert.Equal("已关闭", vm.GrillGateSwitchText);
+        Assert.Equal("禁用", vm.GrillGateSwitchText);
     }
 
     [Fact]

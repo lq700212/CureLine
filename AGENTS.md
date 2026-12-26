@@ -246,7 +246,10 @@
    三项补强（LicenseTests 增票据链 3 例），全量基线按实测 723 记；V0.0.129 断电
    续算入库 + 绑定真源迁 SQLite（`SlotLiveStateStoreTests` 6 例 +
    `SlotLiveStateCoordinatorTests` 5 例 + 状态机恢复用例重写 1 例，净增 7 至 730），
-   全量基线按实测 730 记）；
+   全量基线按实测 730 记；V0.0.130 恢复竞态根治 + 起点自愈 + 启动弹窗 Owner
+   防护 + 策略窗恢复直给布局 + 蜂鸣器报警监听日志（`SlotCuringMachineTests` 5 例 +
+   `SlotLiveStateCoordinatorTests` 1 例，删套用目标用例 1 例，净增 5 至 735），
+   全量基线按实测 735 记）；
    禁止交付编译不过/测试不过的代码。
 7. **机密红线**：`hsl.dat`（HSL 授权）只放 exe 同目录，已 ignore，
    **不得入库、不得外泄、不得写进任何文档**；源码禁止出现授权码明文。
@@ -379,10 +382,10 @@
 | `src/CureLine.Core/Curing/CuringPolicy.cs` | 工艺策略模型：时长三级覆盖（仓位>层>全局，`ResolveMinutes` 唯一出口）+ 光栅门控 + `CuringPolicyValidator`（时长/层号/仓位键/重名）；缺省全局时长真源 `DefaultGlobalMinutes=1440`（24 小时，属性缺省/缺省「自定义」/状态机缺失兜底共用） |
 | `src/CureLine.Core/Curing/CuringPolicyStore.cs` | `config/curingpolicy.json` 存取（策略库+激活名）+ `BuildDefaultBook` 缺省库自愈 |
 | `src/CureLine.Core/Curing/SlotRuntimeState.cs` | 库位运行态快照（状态机 ↔ 宿主的数据契约：相位/开计时时刻/锁定时长/终止时刻；可持久化最小集） |
-| `src/CureLine.Core/Data/SlotLiveStateStore.cs` | **库位在架实时态**（表 `slot_live_state`，一行一库位：绑定组+计时组）——断电续算与绑定恢复的**唯一真源**；老库首次启动自动从 `slot_product_trace` 未结束行迁移 |
+| `src/CureLine.Core/Data/SlotLiveStateStore.cs` | **库位在架实时态**（表 `slot_live_state`，一行一库位：绑定组+计时组）——断电续算与绑定恢复的**唯一真源**；老库首次启动自动从 `slot_product_trace` 未结束行迁移；**V0.0.130** 增 `slot_live_state_start_fix_v1` 标记（`IsStartFixed`/`MarkStartFixed`）——已迁移库首启按追溯仍在架行自愈被竞态覆盖的起点/空绑定（`SlotLiveStateCoordinator.RepairMigratedStartsFromTrace`） |
 | `src/CureLine.Core/Curing/WorkOrderStore.cs` | 工单信息 `config/workorder.json`（R/L 双工位+EMP/BC/PT×2，字段名对齐 MES 16 字段）+ 自愈空工单 |
 | `src/CureLine.Core/Security/OperatorStore.cs` | 程序①三级操作员账号（V0.0.49 重做：`OperatorRole` Operator/Admin/Dev + 预置三账号 `SeedUser` 播种 + PBKDF2 复用；增删/改密全带 **actor 兜底**，VM 置灰之外的第二道防线）；**防锁死红线**：dev 账号永不可删、密码仅本人可改、Dev 角色不开放创建（预置唯一） |
-| `src/CureLine.Core/Curing/SlotCuringMachine.cs` | **仓位状态机**：托盘到位→（门控）→黄灯计时→绿灯放行→离开灭灯；边沿后台直转+1s 心跳 Pump；灯写去重补写/断连恢复对齐/策略热切换三自愈；过账挂点三事件（TrayArrived/CuringStarted/TrayLeft，只发真实边沿）；机台总监塔灯聚合 `RefreshMachineBeacon`（V0.0.65 接入，V0.0.67 口径红>绿>黄"待料=黄"）+ `SlotStatus.AlarmGrill` 报警标志供卡牌显报（V0.0.67）；**V0.0.125 `IsSlotCuringRunActive(rack,level)`**（Phase ∈ Curing/Done/Terminated=已开计时且托盘未离开）——放回件"原库位禁回"判据，与 `IsSlotOccupied`（含 WaitingGate，服务在制加料/整盘清空禁止）刻意分开 |
+| `src/CureLine.Core/Curing/SlotCuringMachine.cs` | **仓位状态机**：托盘到位→（门控）→黄灯计时→绿灯放行→离开灭灯；边沿后台直转+1s 心跳 Pump；灯写去重补写/断连恢复对齐/策略热切换三自愈；过账挂点三事件（TrayArrived/CuringStarted/TrayLeft，只发真实边沿）；机台总监塔灯聚合 `RefreshMachineBeacon`（V0.0.65 接入，V0.0.67 口径红>绿>黄"待料=黄"）+ `SlotStatus.AlarmGrill` 报警标志供卡牌显报（V0.0.67）；**V0.0.125 `IsSlotCuringRunActive(rack,level)`**（Phase ∈ Curing/Done/Terminated=已开计时且托盘未离开）——放回件"原库位禁回"判据，与 `IsSlotOccupied`（含 WaitingGate，服务在制加料/整盘清空禁止）刻意分开；**V0.0.130 恢复竞态根治**：`_restorePending`（恢复未就绪吞首轮托盘边沿）/`TryRestoreFromProvider`（就绪后空快照首次边沿按恢复记录续算）/`_restoreSettled`（已处理库位不复活旧记录）；**V0.0.130 蜂鸣器报警监听日志**：`WriteLampThroughBus` 写 `IoPointRole.Buzzer` 后按写入结果调 `LogBuzzerWrite` 进业务日志（成功"报警长鸣 ON（写入成功）——报警已真实触发"/"报警解除 OFF（写入成功）"；失败提示蜂鸣器未动作查绑定/耦合器；同结果去重不刷屏） |
 | `src/CureLine.Core/Curing/GrillSignalPolarity.cs` | 光栅信号极性（V0.0.72；**V0.0.99 缺省翻转为常闭**）：`BlockedOff`=遮挡 OFF（**缺省**，现场实测常闭安全光栅：被挡 OFF/让空 ON）/ `BlockedOn`=遮挡 ON（常开型光栅）；V0.0.96 起由策略字段 `CuringPolicy.GrillPolarity` 承载（旧 ini 键/解析器已删）；状态机唯一解释口 `IsBlocked(raw, polarity)` 消费（门控/报警/复位/日志全同源）；**全项目缺省一律常闭**（属性缺省/状态机 provider 缺省/Mock 归一缺省/策略窗分段按钮缺省选中常闭） |
 | `src/CureLine.Core/Curing/SlotLocationCode.cs` | 客户库位编码换算（Date Matrix，10 站×3 层）：架×层↔编码互转（`Encode`/`TryDecode` 客户约定锚点）+ 双架口径（`RackGroupOf`/`StationInRack`/`EncodeInRack` 按架内站号换算，每台架独立一套 A01~J12），主窗卡片标题与后续扫码绑定的同源入口 |
 | **Core 共享（单线过账家族，P3.2 后半新增）** | |
@@ -390,7 +393,7 @@
 | `src/CureLine.Core/Curing/CuringMesPoster.cs` | **过账服务**：状态机边沿→MES 报文（进站/出站链/物料上传）；出站被接受→已生产+1；门槛双保险（开关+URL）；全 Task.Run 后台+异常兜底；`UpdateOptions` 热更新；`PostingChanged` 顶栏事件（后台线程触发，UI 须封送） |
 | `src/CureStation/MesPostConfigWindow.*` + `ViewModels/MesPostConfigViewModel.cs` | 过账配置窗（管理员+；V0.0.93 单列说明撤下——口径进提示条/ToolTip、静态参数收折叠 Expander、下拉选项文案短化）：全参数一窗改，URL 校验→写 ini→`MesConfig` 本进程生效；主窗保存后热更新 |
 | `src/CureStation/ScannerConfigWindow.*` + `ViewModels/ScannerConfigViewModel.cs` | 扫码枪配置窗（V0.0.77，**仅 dev 可见**；V0.0.93 单列简化——说明长文撤下进 ToolTip、串口低频参数收折叠 Expander、连接方式双 Radio、`IniPath` 属性随右列删除）：启用/COM 口检测/串口参数/会话超时；保存落 `[Scanner]` → 主窗 `ApplyScannerOptions` 后台热重启串口（生命周期锁串行，UI 零阻塞） |
-| `src/CureStation/DialogService.cs` | 生产 `IDialogService` + `CuringMesPosterHolder`（工单窗上传动作的静态桥接点，收在程序①内）；**V0.0.126** `Confirm`/`ShowMessage` 不再走原生 MessageBox，统一转自绘 `ConfirmWindow`（Owner 取当前活动窗，嵌套模态确认框不被父窗盖；后台线程调用封送 UI） |
+| `src/CureStation/DialogService.cs` | 生产 `IDialogService` + `CuringMesPosterHolder`（工单窗上传动作的静态桥接点，收在程序①内）；**V0.0.126** `Confirm`/`ShowMessage` 不再走原生 MessageBox，统一转自绘 `ConfirmWindow`（Owner 取当前活动窗，嵌套模态确认框不被父窗盖；后台线程调用封送 UI）；**V0.0.130** 新增 `Prep<T>`（排除自身 + 仅挂可见窗）修启动弹窗"无法将 Owner 属性设置为其本身"，全部弹窗/单例窗统一走它 |
 | `src/CureStation/ConfirmWindow.*` + `ViewModels/ConfirmDialogViewModel.cs` | **通用确认/提示弹窗（V0.0.126）**：`ChromeDialogWindow` 骨架 + 主题键，确认模式（取消/确定，主按钮 IsDefault 回车确认、Esc/✕取消）与纯提示模式（单【知道了】，`IsConfirmOnly` 隐藏取消钮）；`Result` 供 `DialogService.Confirm` 返回；`ConfirmDialogTests` 4 例锁 VM 行为 |
 | **Core 共享（扫码绑定家族，P3.3 新增）** | |
 | `src/CureLine.Core/Curing/SlotBinding.cs` | 库位绑定记录 + 绑定簿（`SlotBindingBook`）——**纯数据模型**（V0.0.129 起绑定真源在 SQLite `slot_live_state`，无 JSON 落盘件） |
@@ -411,7 +414,7 @@
 | `src/CureLine.Core/Comms/IoBus.cs` | `IPointTableBus` + 真机 `ModbusPointTableBus`（逐块读写/RMW 写 DO/5s 重连）+ 演示 `MockPointTableBus` |
 | `src/CureLine.Core/Comms/IoCouplerConnectionTester.cs` | IO 耦合器连通测试（三态文案，先测再存） |
 | **程序①（策略预置 + IO 测试，V0.0.20 三轮新增）** | |
-| `src/CureStation/ViewModels/CuringPolicyViewModel.cs` | 策略窗编排：预置库（IsPreset）/套用目标可选/三拦截/先改副本/「自定义」恒存在（防删+自愈）/改名跟随/可视化预览数据（`SlotPreviewItem` 四档色键）/生效中徽标（`ActiveName`） |
+| `src/CureStation/ViewModels/CuringPolicyViewModel.cs` | 策略窗编排：预置库（IsPreset）/预置固定落到「自定义」（V0.0.130 单按钮【套用为自定义策略】`ApplyToCustomCommand`，无套用目标下拉）/三拦截/先改副本/「自定义」恒存在（防删+自愈）/改名跟随/可视化预览数据（`SlotPreviewItem` 四档色键）/生效中徽标（`ActiveName`）；光栅带单行 9 列五项随策略（开关文案两字：`禁用/启用`、`关闭/开启`） |
 | `src/CureStation/ViewModels/IoTestViewModel.cs` + `IoTestWindow.*` | IO 通讯测试窗：点表驱动仓位卡网格（DI 只读灯/DO 点击钮）+ 一键遍历跑马灯 + 共享总线（关窗 Detach） |
 | **Core 共享（软件授权家族，V0.0.62 起真源收口 kaleidoscope）** | |
 | `src/CureLine.Core/Security/LicenseHost.cs` | **授权唯一接线层**（宿主对 kaleidoscope `Kaleidoscope.Security` 薄封装的桥）：`Setup()` 幂等注入两覆盖点（产品 ID=`ProductCureLine` 0x434C / 注册表根=`Software\CureLine\License`）+ **演示模式自管**（`IsSimulated` 现读 `config.ini` `[setting] Simulate=1`；`Refresh` 演示态短路不调原生核；`IsProductionAllowed` = `IsSimulated \|\| LicenseGate.IsProductionAllowed()`；演示态 `TryActivate` 返回 null——V2.10.10 原生核已移除 mock 放行开关）+ 顶栏/激活窗文案转发（StateText/ShortStatusText/DetailText 保留本项目口径，含演示分支）+ `StateChanged` 边沿事件（子模块无事件，`Refresh` 差分产生）+ `TryActivate`（era 档内挑战收口 + 补发边沿）+ **V0.0.123 `CheckFeature(int)` 业务功能授权校验**（演示态短路 true；真实态转发 `LicenseGate.CheckFeature` 走原生核 HMAC 令牌；feature 1=启动采集 2=周期巡检 3=上报发送 4=导出记录 5=保存配置 6=诊断探针；**严禁加任何可注入放行后门**）；业务层只许调 `LicenseHost`，勿直碰子模块静态类 |
@@ -419,7 +422,7 @@
 | `extern/kaleidoscope/Kaleidoscope/Security/`（子模块真源，V2.10.10） | 授权薄封装（**勿私改，跨仓库改动需用户批准**）：`KxNative`（加载同目录 `KxSecurityNative.dll`，按序号取导出）+ `LicenseGate`（P/Invoke 薄封装，原 public API + `CheckFeature`；门禁判定/验签/指纹/五态状态机/防回拨（ini `WaterMark` + 注册表 + `max(BuiltOn, exe 时间)` 下限）全在 native 核；`Refresh` 先调 `SelfCheck` 完整性自检，失败强制未激活；Debug 开发兜底 `KX_DEV_LICENSE` 仍在 `#if DEBUG` 内）+ `LicenseCodec`（产品常量/设备码前缀，完整托管编解码移至 `LicenseCodec.Full.cs` 供测试/签发源码链接）+ `LicenseBridges`（仅留 SQLite 水位桥签名，native 不消费；mock 开关已移除）；`LicenseStateIni.cs` 已随 native 化删除 |
 | `extern/kaleidoscope/native/KxSecurityNative/` + `extern/kaleidoscope/Tools/` | **原生授权核真源与加固工具（V2.11.0 起在子模块，V0.0.121 曾暂落宿主后迁回；宿主不再保留 `native/` 与 `scripts/build-native.ps1`）**：`KxSecurityNative.def` + `include/kx_license_api.h` + `src/kx_security.cpp`（x64 `/MT`，`.def` 序号 NONAME 导出，含状态文件 `MainSetting\LicenseState.ini` 的 UTF-8 ini 读写与水位；敏感常量全部编译期 XOR 去明文；含 CureLine/HJVision/Aging 三个产品）；子模块 `Tools/build-native.ps1` 构建到 `bin/{Debug|Release}`（plain）与 `bin/{Debug|Release}-guard`（`-ReleaseGuard` 反调试 + `integrity.dat` 清单校验，`-OutDir` 可指定落点）；`Tools/make-integrity.ps1` 生成/校验签名清单；`Tools/IntegritySigner/` 签发器；`Tools/harden-release.ps1` 宿主发版加固唯一入口（guard native 覆写 + 明文扫描 + 库混淆断言 + 生成并校验 `integrity.dat`；V2.11.2 加 `-SkipNative`/`-AllowRenamedPublicApi`）；V2.11.2 起另有 `Tools/obfuscate-host.ps1`（Obfuscar 宿主统一混淆入口，CureLine 不接入）；5 个 csproj 的 `BuildNativeSecurity` 目标与 `Content` 拷入子模块 plain 产物到输出目录 |
 | `src/CureLine.Core/ViewModels/LicenseActivationViewModel.cs` + 两程序 `LicenseActivationWindow.*` | 激活窗 VM（设备码/状态/原因/激活码输入/命令）+ 两程序各自 XAML（文案产品名不同；V0.0.94 参照 HJVision SoftActivation 重做：424 窄卡+状态胶囊四档（`StatusKind`/`StatusShort` 派生）+悬浮胶囊标题卡+foot 条；程序②主题字典 Warn 三键随此补齐）；演示模式隐藏入口并禁用命令 |
-| `src/CureStation/App.xaml.cs` / `src/CimGateway/App.xaml.cs` | 启动门禁（`LicenseHost.Setup`→`Refresh`，`IsProductionAllowed && CheckFeature(1)`，未授权弹窗，关闭即退出；`ShutdownMode=OnExplicitShutdown` 到主窗建好恢复）+ 每小时巡检（`IsProductionAllowed && CheckFeature(2)`，失效即退）；程序① **V0.0.126 启动提速**：建表+预置账号播种移出 UI 启动路径（主窗首帧后 `StartDatabaseBootstrap` 后台跑，登录/账号窗入口 `WaitDatabaseBootstrap` 收口） |
+| `src/CureStation/App.xaml.cs` / `src/CimGateway/App.xaml.cs` | 启动门禁（`LicenseHost.Setup`→`Refresh`，`IsProductionAllowed && CheckFeature(1)`，未授权弹窗，关闭即退出；`ShutdownMode=OnExplicitShutdown` 到主窗建好恢复）+ 每小时巡检（`IsProductionAllowed && CheckFeature(2)`，失效即退）；程序① **V0.0.126 启动提速**：建表+预置账号播种移出 UI 启动路径（主窗首帧后 `StartDatabaseBootstrap` 后台跑，登录/账号窗入口 `WaitDatabaseBootstrap` 收口）；**V0.0.130** 启动授权窗关闭后清 `MainWindow = null`（防已关闭授权窗残留引用） |
 | `tools/LicenseIssuer/` | **厂商签发工具**（.NET 8 WPF，不随客户版分发；V0.0.121 起源码链接子模块 `Security/LicenseCodec.Full.cs` 真源，不再引用 `Kaleidoscope.dll`、不需要 native DLL）：GUI 粘贴设备码签发 + `--generate`/`--issue 设备码 P\|T 天数` 命令行；按设备码前缀自动识别产品。私钥 `LicenseSignKey.dat` 已 ignore，禁止入库/外发 |
 | **Core 共享（业务既有）** | |
 | `src/CureLine.Core/Services/LocalLogService.cs` | 本机操作日志落盘（截 50 字写文件，全量上界面；进程内最近 300 条缓存供日志窗开窗预填） |
@@ -729,7 +732,7 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   `CuringPolicy.GrillAlarmEnabled`（V0.0.96 起随策略保存/激活，缺省 true；
   旧 `GrillAlarmEnabledHub` 与 ini 键已删）+ 策略窗光栅带
   "光栅报警"滑块开关（ToggleButton 与门控开关同款 GrillSwitch，文字
-  "已开启/已关闭"；光栅条列 7→9 列）。双保险收敛：策略激活→
+  "开启/关闭"（V0.0.130 两字化；门控为"禁用/启用"）；光栅条列 7→9 列）。双保险收敛：策略激活→
   `MainViewModel.LoadPolicyBook` 后台 Task.Run 立即调状态机
   `ApplyAlarmSwitch`（红灯当场灭/"报警复位"窗清单即清）+ Pump 尾每拍兜底
   （最迟 1 秒生效；开启态快速路径零动作）。
@@ -776,6 +779,10 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   状态机经 `grillAlarmDelayProvider`（构造末位参数）注入，宿主接
   `GetActivePolicy()?.GrillAlarmDelaySeconds`。策略窗光栅条新增【延时】秒输入
   （0~60，非法回弹），校验器加范围校验（>60s 等于关报警，不许落盘）。
+  **V0.0.130 布局恢复单行 9 列（撤回 V0.0.128 两行分组）**：【延时】并入"光栅
+  报警"同格；`GrillSwitch`/`GrillSegment` 缩窄（字号 12、内边距 8,5 / 10,5、
+  撤分组 MinWidth），`MinWidth=1180` 一行放得下；开关文案两字（门控 禁用/启用、
+  报警 关闭/开启），FallbackValue 同步。
 
   **⑫ 光栅信号监控日志（V0.0.127，与延时同批）**：每次光栅 DI 变化记一条原始
   读数（侧别 + 原始 ON/OFF + 按当前极性的挡/空解释 + 当前双侧摘要）；同仓位
@@ -924,18 +931,20 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   RequestClose。落盘走 `TrySave`（异常弹可见原因），且先落盘成功才
   `ApplyDraftToSelected`（写盘失败不污染内存策略）。
 - **策略预置/套用语义（V0.0.20 三轮起；V0.0.57 用户拍板「自定义恒显 +
-  套用目标可选 + 开窗即显生效策略」，全在 `CuringPolicy.IsPreset` +
-  `CuringPolicyViewModel`）**：① **「自定义」恒存在**（唯一系统缺省策略）：
+  开窗即显生效策略」；V0.0.130 底部按钮恢复直给布局，全在 `CuringPolicy.IsPreset`
+  + `CuringPolicyViewModel`）**：① **「自定义」恒存在**（唯一系统缺省策略）：
   删除一律拦（弹提示给出路）+ 载入库缺它时自愈补回（缺省 24 小时=1440 分钟插队首，
   与 BuildDefaultBook 同口径；只补内存，保存时自然落盘）——预置模板有
   缺省落点、激活名失效时 ResolveActive 兜底回它，程控不停摆；② 预置策略
   （IsPreset=true，出厂模板）可选中查看/编辑，但保存/激活/删除一律 VM 层
-  拦下——唯一出口【套用所选模板】，**套用目标可选（V0.0.57）**：底部
-  "套用目标"下拉=全部非预置策略（「自定义」+用户自建），缺省「自定义」；
-  编辑内容**整体替换**写入目标并**激活目标**（不残留旧覆盖行）；名单/选中
-  由 `SyncApplyTargets` 在载入/增删/保存/套用后重算（目标被删兜底回
-  「自定义」，永指向存在的策略）；③ 非预置策略可自由【激活并生效】任意
-  一条；**改名跟随**：仅保存被改名的策略恰是当前生效策略时，激活名同步
+  拦下——唯一出口底部单按钮【套用为自定义策略（保存并激活）】
+  （`ApplyToCustomCommand`/`ApplyToCustom`，V0.0.130）：目标**固定「自定义」**，
+  编辑内容**整体替换**写入「自定义」（不残留旧覆盖行）并**激活它**
+  （`ActiveName = "自定义"`，执行完 CloseDialog + RequestClose）；已删
+  `ApplyTargets`/`ApplyTargetName`/`SyncApplyTargets`/`ApplyTemplateCommand`/
+  `ApplyTemplate` 与 XAML 套用目标下拉（V0.0.57 的可选目标/用户自建落点已撤回，
+  勿加回）；③ 非预置策略可自由【激活并生效】任意一条；**改名跟随**：
+  仅保存被改名的策略恰是当前生效策略时，激活名同步
   换新名（否则激活名悬挂、重启 ResolveActive 兜底回缺省 24 小时，现场时长
   凭空变）；④ 打开窗口缺省选中当前生效策略（ResolveActive），列表项
   "生效中"徽标=本项名==`ActiveName`（INPC 属性 + XAML MultiBinding +
@@ -1130,6 +1139,19 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   时保留各自上次配置，数值坏也有 Norm* 兜底），程序其余功能零影响；
   ⑧ 绑定簿是**生产追溯数据**（重启保留，现场可打开核对），不是配置——
   `slot_live_state` 的绑定组只回到"全部未绑定"，不影响程控；
+  ⑧b **启动恢复竞态闸与起点自愈（V0.0.130，现场 V0.0.129 仍从 24h 倒计时的根因）**：
+  `ModbusPointTableBus.PollOnce` 首轮扫描先 `ConnectionChanged(true)` 再同拍发
+  `PointChanged` 托盘在架边沿；恢复任务未读完库时前者对齐延后、后者却被
+  `OnTrayArrived` 当新到位从 24h 重计并覆盖 `slot_live_state.curing_started_at`
+  ——`SlotCuringMachine` 新增 `_restorePending`（未就绪吞托盘边沿）/
+  `TryRestoreFromProvider`（恢复就绪但启动对齐时快照尚无该托盘的首次边沿按恢复
+  记录续算）/`_restoreSettled`（本进程已处理库位离开再到位走新计时，不复活旧
+  记录），勿回退；已迁移库若被 V0.0.129 写脏：`RestoreOnStartup` 在
+  `IsMigrated() && !IsStartFixed()` 时走 `RepairMigratedStartsFromTrace`——Curing
+  行起点取追溯（未结束行真实开计时/最早 bound_at 兜底）与库行起点的较早者、绑定组
+  写空补齐、缺行补插（`app_meta` 键 `slot_live_state_start_fix_v1`，只做一次）；
+  现场口径：**按入库/绑定（到位）时间倒推剩余时长**；回归用例锁在
+  `SlotCuringMachineTests` 3 例 + `SlotLiveStateCoordinatorTests.RestoreOnStartup_RepairsPollutedStartFromTrace`；
   ⑨ **配置窗（V0.0.77 建，V0.0.78 双模式化，V0.0.79 缺省=现场预置；V0.0.93
   单列简化）**：「设置→
   扫码枪配置」仅 dev 可见可进（门禁双保险见权限门禁语义⑤）；`ScannerConfigWindow`

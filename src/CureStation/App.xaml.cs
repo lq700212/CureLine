@@ -90,6 +90,9 @@ public partial class App : Application
         {
             var licenseVm = new LicenseActivationViewModel("固化程控");
             new LicenseActivationWindow { DataContext = licenseVm }.ShowDialog();
+            // 激活窗是启动期第一个 Window，WPF 会自动把它设成 Application.MainWindow；
+            // 关闭后清掉引用（V0.0.130），避免后续弹窗把已关闭的它当 Owner / 主窗。
+            MainWindow = null;
             LicenseHost.Refresh();
             if (!(LicenseHost.IsProductionAllowed && LicenseHost.CheckFeature(1)))
             {

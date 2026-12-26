@@ -1,24 +1,26 @@
 // =========================================================================
 // CuringPolicyViewModel：工艺策略窗编排（预置库/自定义/套用/激活/保存/画布直改）
 //
-// 干什么：策略列表（增删选）+ 参数条（名称/全局时长/断电续算，V0.0.44 起
-//   "每仓位覆盖行表"已删——画布取代其全部职能）+ 仓位时长画布（主编辑区：
-//   点格子/框选直接设时长，见下）+ 画布下方光栅控制带（门控开关/报警开关/
-//   信号类型/报警解除——V0.0.96 用户拍板"统一跟随策略"：四项全部是策略
-//   字段，随保存/激活整组切换，不再有全局 ini 口径）+ 「激活并生效」/
-//   「仅保存」/「套用所选模板」（套用目标可选）。三级覆盖口径见 CuringPolicy
-//   顶注释（仓位 > 层 > 全局）。
+// 干什么：策略列表（增删选）+ 参数条（策略名/全局时长/时间单位，V0.0.44 起
+//   "每仓位覆盖行表"已删——画布取代其全部职能；V0.0.129 起断电续算恒生效，
+//   参数条里不再有"断电续算"勾选框）+ 仓位时长画布（主编辑区：点格子/框选
+//   直接设时长，见下）+ 画布下方光栅控制带（单行横排：门控开关/报警开关+
+//   延时/信号类型/报警解除——V0.0.96 用户拍板"统一跟随策略"：五项全部是
+//   策略字段，随保存/激活整组切换，不再有全局 ini 口径）+ 「激活并生效」/
+//   「仅保存」/ 预置专用【套用为自定义策略（保存并激活）】。三级覆盖口径见
+//   CuringPolicy 顶注释（仓位 > 层 > 全局）。
 // 预置/自定义口径（V0.0.20 对齐 AgingTestSystem 配方管理"模板+即改即落"；
-//   V0.0.57 用户拍板三条：自定义恒显 + 套用目标可选 + 开窗即显生效策略）：
-//   预置策略（IsPreset=true，出厂模板）——可选中查看/编辑参数、可【套用所选
-//   模板】（编辑内容**整体替换**写入套用目标并激活目标）；不能直接保存/
-//   激活/删除（预置是起点模板，保证出厂推荐永远能回溯）。
+//   V0.0.57 用户拍板：自定义恒显 + 开窗即显生效策略；V0.0.130 底部按钮恢复
+//   直给布局——撤回"套用目标下拉 + 套用所选模板"，预置固定落到「自定义」）：
+//   预置策略（IsPreset=true，出厂模板）——可选中查看/编辑参数、可【套用为
+//   自定义策略（保存并激活）】（编辑内容**整体替换**「自定义」并激活它）；
+//   不能直接保存/激活/删除（预置是起点模板，保证出厂推荐永远能回溯）。
 //   自定义策略——全套（仅保存/激活/删除/新增）；**「自定义」恒存在**（唯一
 //   系统缺省策略）：删除一律拦 + 载入库缺它时自愈补回（缺省 24 小时=1440 分钟
 //   插队首，激活名失效时 ResolveActive 兜底回它，程控永不悬空）。
-//   套用目标（V0.0.57）：预置选中时出现"套用目标"下拉，名单=全部非预置策略
-//   （自定义 + 用户自建），缺省选"自定义"（旧口径）；套用=落库目标 + 激活
-//   目标（ActiveName=目标名）。
+//   套用为自定义策略（V0.0.130 恢复）：预置选中时只显这一只主按钮——把编辑
+//   区内容整体写入「自定义」、落盘并激活它（ActiveName=「自定义」）；不再有
+//   套用目标下拉/用户自建策略落点。
 //   打开窗口缺省选中当前生效策略（ResolveActive）+ 列表徽标标出它
 //   （ActiveName 属性给 XAML 多值绑定比对，见 StringEqualsConverter）。
 // 编辑模式：与点表配置窗同款——选中即回显编辑区，保存前把编辑区构建成
@@ -115,7 +117,7 @@ public sealed class SlotPreviewItem : ViewModelBase
 
 public sealed class CuringPolicyViewModel : ViewModelBase
 {
-    /// <summary>系统缺省策略的固定名（恒存在：防删 + 自愈补回；套用目标缺省值）。</summary>
+    /// <summary>系统缺省策略的固定名（恒存在：防删 + 自愈补回 + 预置模板固定落点）。</summary>
     public const string CustomName = "自定义";
 
     private readonly IDialogService _dialogs;
@@ -133,57 +135,11 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         private set => Set(ref _activeName, value);
     }
 
-    // ---------- 套用目标（V0.0.57：预置模板可落到"自定义"或用户自建策略） ----------
-
-    /// <summary>
-    /// 套用目标名单 = 全部非预置策略名（「自定义」+ 用户自建）。SyncApplyTargets()
-    /// 在载入库/增删策略/套用后重算（保序去重），XAML 下拉绑它（名单动态变化）。
-    /// </summary>
-    public IReadOnlyList<string> ApplyTargets { get; private set; } = [CustomName];
-
-    private string _applyTargetName = CustomName;
-
-    /// <summary>
-    /// 套用目标（下拉选中项）：预置模板的落点。缺省「自定义」（旧口径），用户
-    /// 可切到自己新建的策略。目标被删/不存在时由 SyncApplyTargets 兜底回
-    /// 「自定义」——套用永远不会指向一个不存在的策略。
-    /// </summary>
-    public string ApplyTargetName
-    {
-        get => _applyTargetName;
-        set => Set(ref _applyTargetName, value);
-    }
-
-    /// <summary>
-    /// 重算套用目标名单与选中：名单=非预置策略名（Trim + 忽略大小写去重）；
-    /// 选中尽量维持（按名匹配），失效（目标被删/被改名）回「自定义」，连
-    /// 「自定义」都不在（用户改过它的名）取名单首项。调用点：载入库、增/
-    /// 删策略、套用成功（preferred 传刚套用的目标名）。
-    /// </summary>
-    private void SyncApplyTargets(string? preferred = null)
-    {
-        ApplyTargets = Policies.Where(p => !p.IsPreset)
-            .Select(p => (p.Name ?? "").Trim())
-            .Where(n => n.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        Raise(nameof(ApplyTargets));
-        var want = (preferred ?? _applyTargetName ?? "").Trim();
-        var keep = ApplyTargets.FirstOrDefault(t =>
-            string.Equals(t, want, StringComparison.OrdinalIgnoreCase));
-        _applyTargetName = keep
-            ?? (ApplyTargets.FirstOrDefault(t =>
-                    string.Equals(t, CustomName, StringComparison.OrdinalIgnoreCase)) is { } custom
-                ? custom
-                : ApplyTargets.FirstOrDefault() ?? CustomName);
-        Raise(nameof(ApplyTargetName));
-    }
-
-    // ---------- 光栅四项 = 策略字段（V0.0.96 用户拍板"统一跟随策略"） ----------
+    // ---------- 光栅五项 = 策略字段（V0.0.96 用户拍板"统一跟随策略"） ----------
     //
-    // 光栅门控（EditGrillGate，见下）、报警总开关、信号类型、报警解除四项
-    // **全部随策略保存/激活**：本窗只编辑"选中策略的草稿"，点【仅保存】/
-    // 【激活并生效】/【套用所选模板】才落库；换策略选中即整套回显（
+    // 光栅门控（EditGrillGate，见下）、报警总开关、报警延时（V0.0.127）、信号
+    // 类型、报警解除**全部随策略保存/激活**：本窗只编辑"选中策略的草稿"，点
+    // 【仅保存】/【激活并生效】/【套用为自定义策略】才落库；换策略选中即整套回显（
     // SyncEditorFromPolicy），运行期状态机读激活策略（MainViewModel.
     // GetActivePolicy）下一拍生效。不再有全局 ini 键/静态中枢——旧版把后
     // 三项做成"全局设置、立即生效"，用户明确否掉（换策略时口径不该分叉）。
@@ -298,8 +254,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         set => SetGrillAlarmEnabled(value);
     }
 
-    /// <summary>开关按钮自身显示"已开启/已关闭"（与门控开关按钮同款口径，随切换刷新）。</summary>
-    public string GrillAlarmSwitchText => _editGrillAlarmEnabled ? "已开启" : "已关闭";
+    /// <summary>开关按钮自身显示"开启/关闭"（与门控开关按钮同款口径，随切换刷新）。</summary>
+    public string GrillAlarmSwitchText => _editGrillAlarmEnabled ? "开启" : "关闭";
 
     /// <summary>开关组 ToolTip（一句话口径；随切换刷新）。</summary>
     public string GrillAlarmSwitchToolTip => _editGrillAlarmEnabled
@@ -535,8 +491,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         }
     }
 
-    /// <summary>光栅条开关按钮文案（开=已启用/关=已关闭，按钮自身即状态显示）。</summary>
-    public string GrillGateSwitchText => _editGrillGate ? "已启用" : "已关闭";
+    /// <summary>光栅条开关按钮文案（开=启用/关=禁用，按钮自身即状态显示）。</summary>
+    public string GrillGateSwitchText => _editGrillGate ? "启用" : "禁用";
 
     /// <summary>光栅条副文：开=门控生效口径；关=到位即计时（不检测光栅）。</summary>
     public string GrillGateDetailText => _editGrillGate
@@ -574,7 +530,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
     // 重建引用，选中态由按键恢复（SyncSelectionFlags）；View 层只做鼠标→格子翻译
     // （命中/框选/Ctrl 叠加），选择与写值全在 VM（可测）。浮层输入（SelectionMinutesText）
     // 回车/应用 = ApplySelectionCommand：逐格写 SlotRows（有则改无则增）→ 行通知自动
-    // 重建预览（数字/四档色/特殊蓝即刷）。预置策略走同一编辑区草稿，套用所选模板时落库。
+    // 重建预览（数字/四档色/特殊蓝即刷）。预置策略走同一编辑区草稿，套用为自定义策略时落库。
 
     private readonly HashSet<string> _selectedKeys = new();
 
@@ -748,7 +704,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
     public RelayCommand RemovePolicyCommand { get; }
     public RelayCommand SaveCommand { get; }
     public RelayCommand ActivateCommand { get; }
-    public RelayCommand ApplyTemplateCommand { get; }
+    public RelayCommand ApplyToCustomCommand { get; }
     public RelayCommand ApplySelectionCommand { get; }
     public RelayCommand ClearSelectionOverrideCommand { get; }
 
@@ -771,13 +727,13 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         RackCount = Math.Max(CureLine.Core.Curing.SlotLocationCode.RacksPerRow, rackCount);
         LevelCount = Math.Max(CureLine.Core.Curing.SlotLocationCode.Levels, levelCount);
         LoadTimeUnit();   // 单位真源在 DurationUnit 中枢（含 ini 记忆自愈）；加载策略前定好口径
-        // 光栅四项（门控/报警/极性/解除）不再读 ini：全部随选中策略回显
-        // （SyncEditorFromPolicy，V0.0.96 "统一跟随策略"）。
+        // 光栅五项（门控/报警/报警延时/极性/解除）不再读 ini：全部随选中策略回显
+        // （SyncEditorFromPolicy，V0.0.96 "统一跟随策略"；延时 V0.0.127 并入）。
         AddPolicyCommand = new RelayCommand(AddPolicy);
         RemovePolicyCommand = new RelayCommand(RemovePolicy, () => SelectedPolicy != null);
         SaveCommand = new RelayCommand(Save);
         ActivateCommand = new RelayCommand(Activate, () => SelectedPolicy != null);
-        ApplyTemplateCommand = new RelayCommand(ApplyTemplate, () => SelectedPolicy != null);
+        ApplyToCustomCommand = new RelayCommand(ApplyToCustom, () => SelectedPolicy != null);
         ApplySelectionCommand = new RelayCommand(ApplySelection, () => HasSelection);
         ClearSelectionOverrideCommand = new RelayCommand(ClearSelectionOverride, () => HasSelection);
 
@@ -877,7 +833,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         // 缺省选中当前生效策略（需求：打开页面即看到"在用"的那条；ResolveActive
         // 激活名失效时回队首——自愈保证首项必是「自定义」）。
         SelectedPolicy = book.ResolveActive();
-        SyncApplyTargets();
     }
 
     // ---------- 编辑区同步 ----------
@@ -893,7 +848,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         EditName = p.Name;
         EditGlobalMinutes = FormatMinutes(p.GlobalMinutes);
         EditGrillGate = p.GrillGate;
-        // 光栅四项整套随策略回显（V0.0.96）：换选中策略即换整套光栅口径，
+        // 光栅五项整套随策略回显（V0.0.96）：换选中策略即换整套光栅口径，
         // 不存在"某一项还是全局/上一策略"的分叉。
         _editGrillResetMode = p.GrillResetMode;
         Raise(nameof(IsGrillManualReset));
@@ -951,7 +906,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
             Name = EditName.Trim(),
             IsPreset = src?.IsPreset ?? false,
             GrillGate = EditGrillGate,
-            // 光栅四项整套随草稿走（V0.0.96）：保存/激活/套用一条链落库。
+            // 光栅五项整套随草稿走（V0.0.96）：保存/激活/套用为自定义策略一条链落库。
             GrillAlarmEnabled = _editGrillAlarmEnabled,
             GrillPolarity = _editGrillSignalInverted
                 ? GrillSignalPolarity.BlockedOff
@@ -1067,7 +1022,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         var policy = new CuringPolicy { Name = $"策略{Policies.Count + 1}" };
         Policies.Add(policy);
         SelectedPolicy = policy;
-        SyncApplyTargets();   // 新建的非预置策略进套用目标名单（可当预置模板的落点）
     }
 
     private void RemovePolicy()
@@ -1076,7 +1030,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
             return;
         if (SelectedPolicy.IsPreset)
         {
-            _dialogs.ShowMessage("预置策略是出厂模板，不能删除。\n如需按它定制，请【套用所选模板】后修改。",
+            _dialogs.ShowMessage(
+                "预置策略是出厂模板，不能删除。\n如需按它定制，请【套用为自定义策略】后修改。",
                 "删除失败");
             return;
         }
@@ -1094,7 +1049,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         SelectedPolicy = null;
         Policies.Remove(p);
         SelectedPolicy = Policies.FirstOrDefault();
-        SyncApplyTargets();   // 被删项若在套用目标名单里，选中回退「自定义」
     }
 
     private void Save() => SaveCore(activate: false);
@@ -1102,13 +1056,12 @@ public sealed class CuringPolicyViewModel : ViewModelBase
     private void Activate() => SaveCore(activate: true);
 
     /// <summary>
-    /// 套用所选模板（预置策略专用出口，V0.0.57 目标可选）：把编辑区内容写入
-    /// 下拉选中的目标策略（「自定义」或用户自建——不存在则创建，存在则整体
-    /// 覆盖更新，不残留旧覆盖行），落盘并激活目标策略。目标解析：下拉名 Trim
-    /// 匹配库内非预置策略；下拉名失效（被删/口径差异）回退「自定义」按存在性
-    /// 套用——永不会指向不存在的策略。
+    /// 套用为自定义策略（预置策略专用出口，V0.0.130 恢复直给布局）：把编辑区
+    /// 内容整体写入「自定义」策略（不存在则补建，存在则覆盖全部参数、不残留
+    /// 旧覆盖行），落盘并激活「自定义」。不再有套用目标下拉——目标固定
+    /// CustomName，预置模板只做出厂模板，定制统一落到「自定义」。
     /// </summary>
-    private void ApplyTemplate()
+    private void ApplyToCustom()
     {
         if (SelectedPolicy == null || !SelectedPolicy.IsPreset)
             return;
@@ -1119,18 +1072,15 @@ public sealed class CuringPolicyViewModel : ViewModelBase
             _dialogs.ShowMessage(string.Join("\r\n", errors), "套用失败（数字格式）");
             return;
         }
-        var targetName = (ApplyTargetName ?? "").Trim();
-        if (targetName.Length == 0)
-            targetName = CustomName;
-        draft.Name = targetName;
+        draft.Name = CustomName;
         draft.IsPreset = false;
         var book = new CuringPolicyBook { Policies = [.. Policies] };
         var existing = book.Policies.FirstOrDefault(p =>
-            string.Equals((p.Name ?? "").Trim(), targetName, StringComparison.OrdinalIgnoreCase)
+            string.Equals((p.Name ?? "").Trim(), CustomName, StringComparison.OrdinalIgnoreCase)
             && !p.IsPreset);
         if (existing != null)
         {
-            // 覆盖目标策略既有参数（预置模板的参数整体替换，不残留旧覆盖行）
+            // 整体替换「自定义」既有参数（不残留旧覆盖行）
             existing.GlobalMinutes = draft.GlobalMinutes;
             existing.GrillGate = draft.GrillGate;
             existing.GrillAlarmEnabled = draft.GrillAlarmEnabled;
@@ -1144,7 +1094,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         {
             book.Policies.Add(draft);
         }
-        book.ActiveName = targetName;   // 套用即激活目标（保存并生效一条链）
+        book.ActiveName = CustomName;   // 套用即激活「自定义」（保存并生效一条链）
         var validation = CuringPolicyValidator.ValidateBook(book);
         if (!validation.Ok)
         {
@@ -1159,9 +1109,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         foreach (var p in book.Policies)
             Policies.Add(p);
         SelectedPolicy = Policies.First(p =>
-            string.Equals((p.Name ?? "").Trim(), targetName, StringComparison.OrdinalIgnoreCase)
+            string.Equals((p.Name ?? "").Trim(), CustomName, StringComparison.OrdinalIgnoreCase)
             && !p.IsPreset);
-        SyncApplyTargets(preferred: targetName);   // 名单/选中刷新（目标可能刚创建）
         CloseDialog = true;   // 主窗统一提示（与保存/激活同一条链）
         RequestClose?.Invoke(true);
     }
@@ -1190,7 +1139,7 @@ public sealed class CuringPolicyViewModel : ViewModelBase
     /// 保存/激活共用：构建草稿 → 数字错先拦 → **草稿替换选中项进库校验**
     /// （改名撞车等重名错在草稿上拦，选中对象零污染——先改副本完整语义）→
     /// 校验过才 ApplyDraftToSelected + 落盘。激活额外写 ActiveName=草稿名。
-    /// 预置策略一律拦下（保存走套用、激活不认预置）。
+    /// 预置策略一律拦下（请走【套用为自定义策略】）。
     /// </summary>
     private void SaveCore(bool activate)
     {
@@ -1199,8 +1148,8 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         if (SelectedPolicy.IsPreset)
         {
             _dialogs.ShowMessage(activate
-                ? "预置策略不能直接激活（预置只是出厂模板）。\n请先【套用所选模板】落到目标策略（默认自定义，也可选您新建的策略），再激活它。"
-                : "预置策略不能直接保存（出厂模板保持原样）。\n请用【套用所选模板】把修改落到目标策略。",
+                ? "预置策略不能直接激活（激活只认自定义策略）。\n请先【套用为自定义策略】，再激活它。"
+                : "预置策略不能直接保存（出厂模板保持原样）。\n请用【套用为自定义策略】把修改落到自定义策略。",
                 "预置策略");
             return;
         }
@@ -1235,7 +1184,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
             return;
         ApplyDraftToSelected(draft);
         ActiveName = book.ActiveName;
-        SyncApplyTargets();   // 套用目标名单刷新（新建/改名后的库面）；选中维持
         CloseDialog = true;
         // 关窗经 RequestClose → DialogResult=true → 主窗 LoadPolicyBook + 统一提示。
         // （V0.0.53 前 CloseDialog 无人消费：窗口不关、ShowDialog 恒 false，

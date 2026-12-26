@@ -25,21 +25,22 @@
              用 MultiBinding 一并喂给转换器返回 bool（详见转换器类头注释）。 -->
         <local:StringEqualsConverter x:Key="StringEquals"/>
 
-        <!-- ===== 光栅条控件样式（V0.0.74；V0.0.91 触摸屏放大）=====
+        <!-- ===== 光栅条控件样式（V0.0.74；V0.0.91 触摸屏放大；V0.0.130 收窄回单行）=====
              开关=轨道+滑块+文字（开=蓝底白字/滑块靠右；关=浅底灰字/滑块靠左），
              分段按钮=两枚并排胶囊（选中蓝底反白，未选浅底）。
-             V0.0.91 客户实机反馈：触摸屏上按钮太小难点准——开关/胶囊统一放大
-             （视觉高 22→34px、字 11→13、轨道 30×14→40×20/Padding 加厚），
-             多占的宽度由竖分隔 Margin 16→8 补回，整条带总宽基本不变。
+             光栅带恢复单行横排并把【延时】并进"光栅报警"同格后，为啃下 MinWidth=1180
+             宽度：开关内边距 12,6→8,5、内容间距 8→6、分段按钮 14,4→10,5、
+             字号 13→12、竖分隔边距收窄至 8,3、分组不再设 MinWidth；
+             触摸目标高度仍约 32px。
              色全走 Brush.Fresh.* 语义键，深浅主题自动跟随。 -->
         <Style x:Key="GrillSwitch" TargetType="ToggleButton">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource Brush.Fresh.FgMid}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Bd" CornerRadius="5" BorderThickness="1" Padding="12,6"
+                        <Border x:Name="Bd" CornerRadius="5" BorderThickness="1" Padding="8,5"
                                 Background="{DynamicResource Brush.Fresh.ButtonBg}"
                                 BorderBrush="{DynamicResource Brush.Fresh.Border}">
                             <StackPanel Orientation="Horizontal">
@@ -49,7 +50,7 @@
                                              Fill="{DynamicResource Brush.Fresh.CardBg}"
                                              HorizontalAlignment="Left" Margin="2,0,0,0"/>
                                 </Border>
-                                <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                <ContentPresenter Margin="6,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -73,14 +74,14 @@
 
         <Style x:Key="GrillSegment" TargetType="RadioButton">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource Brush.Fresh.FgMid}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <!-- 单枚胶囊不带边框：外框由使用处的"分段容器"Border 提供，
                              本枚只负责底色/悬停/选中三态（悬停微底、选中蓝底反白） -->
-                        <Border x:Name="Bd" CornerRadius="4" Padding="14,4" Background="Transparent">
+                        <Border x:Name="Bd" CornerRadius="4" Padding="10,5" Background="Transparent">
                             <TextBlock Text="{TemplateBinding Content}" HorizontalAlignment="Center"
                                        VerticalAlignment="Center"/>
                         </Border>
@@ -108,19 +109,19 @@
          V0.0.44 布局重排（用户拍板：画布能直接改后，原"策略编辑面板+每仓位覆盖表"
          两个区域整体删除）——
          左：策略库（预置策略带【预置】标记，激活一个生效）+ 每层覆盖折叠（高级）；
-         右上：参数条（策略名/全局时长+时间单位 时·分/断电续算，
+         右上：参数条（策略名/全局时长+时间单位 时·分，
          长说明收 ToolTip；单位只换显示口径，存储恒为分钟，V0.0.56 秒档删除）；
-         画布下方：光栅控制带（V0.0.74 从参数条下移；V0.0.96 统一跟随策略）——标志物 + 门控开关 +
-          信号类型（常开/常闭）+ 报警解除（人工/自动）四项全部随选中策略保存/激活；
-          右主：仓位时长画布（全宽，主编辑区，傻瓜式）——左键单击选格直接浮层输
+         画布下方：光栅控制带（V0.0.74 从参数条下移；V0.0.96 统一跟随策略；
+         V0.0.130 恢复单行横排 + 延时并入报警同格）——标志物 + 门控开关（启用/禁用）+
+         光栅报警（开关 开启/关闭 + 延时秒数）+ 信号类型（常开/常闭）+ 报警解除
+         （人工/自动），全部随选中策略保存/激活；
+         右主：仓位时长画布（全宽，主编辑区，傻瓜式）——左键单击选格直接浮层输
          时长、左键拖框批量选（橡皮筋透明只描边，Ctrl 叠加）、Ctrl+单击加选/减选、
          中键平移、滚轮缩放、双击空白复位、右键适应图像、Esc 清选择；普通格=
          时长四档色（绿/黄/橙/红），特殊格（SlotMinutes 配了独立覆盖，VM 真识别）
-         特殊格（SlotMinutes 配了独立覆盖，VM 真识别）
          =主题蓝；选中=FgStrong 描边；浮层【清除】删覆盖恢复跟随层/全局。
-         底部按钮：预置选中→【套用目标▾ + 套用所选模板】（目标=自定义或用户
-         自建策略，列表项带"生效中"徽标=当前激活策略）；自定义选中→
-         【激活并生效】【仅保存】。
+         底部按钮（V0.0.130 恢复直给布局）：预置选中→【套用为自定义策略（保存并激活）】
+         （固定落到「自定义」并激活）；非预置选中→【激活并生效】【仅保存】。
          「自定义」恒存在（防删 + 载入缺时自愈补回——系统缺省策略）；预置
          不能直接保存/激活/删除（出厂模板保证可回溯）。
          取色全走 Brush.Fresh.*（Tier* 四键双主题同名异值：Light=原稿浅色块、
@@ -255,7 +256,7 @@
                 <!-- 右列：参数条（策略属性）+ 画布（主编辑区）+ 光栅条（光栅配置）+
                      底部按钮。V0.0.74 用户拍板：光栅门控/信号类型/报警解除从参数条
                      下移到画布下方成一条独立控制带（图标+开关+分段按钮），参数条
-                     只留纯工艺项（策略名/全局时长/时间单位/断电续算），语义分区：
+                     只留纯工艺项（策略名/全局时长/时间单位），语义分区：
                      上面=这条策略的时长，下面=光栅怎么用。 -->
                 <DockPanel Grid.Column="1">
                     <!-- 参数条（V0.0.44 精简：原"策略编辑"面板只剩这几项，一行横排；
@@ -282,15 +283,16 @@
                                       ToolTip="仅换显示单位，计时精度恒为分钟"/>
                         </WrapPanel>
                     </Border>
-                    <!-- 底部按钮：预置→套用目标+套用所选模板；自定义→激活/仅保存（两组按选中项互斥显示） -->
+                    <!-- 底部按钮：预置→套用为自定义；自定义→激活/仅保存（两组按选中项互斥显示） -->
                     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
                                 Margin="0,8,0,0">
-                        <!-- 预置策略专用出口（缺省 Collapsed 整组收起——设计器与缺省态显示激活/保存）：
-                             套用目标下拉（名单=全部非预置策略：「自定义」+用户自建，缺省选「自定义」）
-                             + 套用按钮。套用=编辑内容整体替换目标策略并激活它（保存并生效一条链）。 -->
-                        <StackPanel Orientation="Horizontal" Margin="0,0,8,0">
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
+                        <!-- 预置策略专用出口（V0.0.130 恢复直给布局：缺省 Collapsed——
+                             设计器与缺省态显示激活/保存）。套用为自定义=编辑内容整体替换
+                             「自定义」策略并激活它（保存并生效一条链）。 -->
+                        <Button Tag="{StaticResource Geo.Check}" Content="套用为自定义策略（保存并激活）"
+                                Command="{Binding ApplyToCustomCommand}" Width="280" Height="36" Margin="0,0,8,0">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource FreshPrimaryButton}">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding SelectedIsPreset, FallbackValue=False}" Value="True">
@@ -298,16 +300,8 @@
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </StackPanel.Style>
-                            <TextBlock Text="套用目标：" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource Brush.Fresh.FgMid}"/>
-                            <ComboBox Style="{StaticResource FreshCombo}" Width="120" VerticalAlignment="Center" Margin="0,0,8,0"
-                                      ItemsSource="{Binding ApplyTargets, FallbackValue={x:Null}}"
-                                      SelectedItem="{Binding ApplyTargetName, FallbackValue=自定义}"
-                                      ToolTip="预置模板整体替换并激活所选策略"/>
-                            <Button Tag="{StaticResource Geo.Check}" Content="套用所选模板（保存并激活）"
-                                    Command="{Binding ApplyTemplateCommand}" Width="230" Height="36"/>
-                        </StackPanel>
+                            </Button.Style>
+                        </Button>
                         <Button Tag="{StaticResource Geo.Check}" Content="激活并生效（保存 + 启用选中策略）"
                                 Command="{Binding ActivateCommand}" Width="280" Height="36" Margin="0,0,8,0">
                             <Button.Style>
@@ -334,175 +328,158 @@
                     </StackPanel>
 
                     <!-- ===== 光栅控制带（V0.0.74 用户拍板：从参数条下移到库位画布下方）=====
-                         一条横带收拢全部光栅配置。V0.0.128 排版重做（原横排五项挤一行）：
-                         横向 Auto 列在窗口变窄时会把"常开/常闭""人工/自动"两组分段按钮
-                         压变形（实测重叠），且"光栅报警"组因新增【延时】变竖排两行、
-                         与其它单行项不在同一基线。改为**两行分组**：
-                           行1 = 标志物 + 光栅门控（标题/副文/开关）
-                           行2 = 光栅报警（开关 + 延时）/ 信号类型 / 报警解除
-                         行2 三项均单行、各自竖分隔、基线对齐，宽度不足时不再互相压。
-                         语义：V0.0.96 用户拍板"统一跟随策略"——门控/报警/信号类型/报警解除
-                         四项全部是选中策略的字段，随【仅保存】/【激活并生效】/【套用所选
-                         模板】落库，激活策略即运行期唯一真源（不再有全局 ini 键）。
+                         一条横带收拢全部光栅配置，左→右：标志物｜光栅门控｜光栅报警+延时｜
+                         信号类型｜报警解除。V0.0.130 恢复单行横排（撤回 V0.0.128 两行分组）：
+                         延时并入"光栅报警"同一格后仍单行；控件已缩窄（见上方 GrillSwitch/
+                         GrillSegment 样式）、分组不再设 MinWidth，MinWidth=1180 放得下。
+                         语义：V0.0.96 用户拍板"统一跟随策略"——门控/报警开关/报警延时/信号
+                         类型/报警解除五项全部是选中策略的字段，随【仅保存】/【激活并生效】/
+                         【套用为自定义策略】落库，激活策略即运行期唯一真源（不再有全局 ini 键）。
                          标志物=两根立柱+三道光束，门控开=蓝光束常亮、关=整体压暗——
-                         不读文字也能一眼看出光栅用没在用。 -->
+                         不读文字也能一眼看出光栅用没在用。DockPanel 顺序：声明在底部
+                         按钮之后 → 停在按钮上方、画布正下方。 -->
                     <Border DockPanel.Dock="Bottom" Style="{StaticResource FreshCardBorder}"
-                            Padding="12,8" Margin="0,8,0,0">
+                            Padding="12,7" Margin="0,8,0,0">
                         <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
 
-                            <!-- ================= 行1：标志物 + 光栅门控 ================= -->
-                            <Grid Grid.Row="0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
+                            <!-- 0 光栅标志物：门控关（缺省）整体半透明，开=满亮度 -->
+                            <Grid Grid.Column="0" Width="42" Height="38" Margin="0,0,12,0"
+                                  VerticalAlignment="Center"
+                                  ToolTip="亮=门控启用，暗=禁用。">
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Setter Property="Opacity" Value="0.35"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding EditGrillGate, FallbackValue=False}" Value="True">
+                                                <Setter Property="Opacity" Value="1"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Rectangle Width="6" Height="36" RadiusX="3" RadiusY="3"
+                                           Fill="{DynamicResource Brush.Fresh.FgStrong}"
+                                           HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                <Rectangle Width="6" Height="36" RadiusX="3" RadiusY="3"
+                                           Fill="{DynamicResource Brush.Fresh.FgStrong}"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Rectangle Width="30" Height="2" RadiusX="1" RadiusY="1"
+                                               Fill="{DynamicResource Brush.Fresh.Accent}"/>
+                                    <Rectangle Width="30" Height="2" RadiusX="1" RadiusY="1" Margin="0,6,0,0"
+                                               Fill="{DynamicResource Brush.Fresh.Accent}"/>
+                                    <Rectangle Width="30" Height="2" RadiusX="1" RadiusY="1" Margin="0,6,0,0"
+                                               Fill="{DynamicResource Brush.Fresh.Accent}"/>
+                                </StackPanel>
+                            </Grid>
 
-                                <!-- 0 光栅标志物：门控关（缺省）整体半透明，开=满亮度 -->
-                                <Grid Grid.Column="0" Width="42" Height="38" Margin="0,0,12,0"
-                                      VerticalAlignment="Center"
-                                      ToolTip="亮=门控已启用，暗=已关闭。">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Opacity" Value="0.35"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding EditGrillGate, FallbackValue=False}" Value="True">
-                                                    <Setter Property="Opacity" Value="1"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    <Rectangle Width="6" Height="36" RadiusX="3" RadiusY="3"
-                                               Fill="{DynamicResource Brush.Fresh.FgStrong}"
-                                               HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                                    <Rectangle Width="6" Height="36" RadiusX="3" RadiusY="3"
-                                               Fill="{DynamicResource Brush.Fresh.FgStrong}"
-                                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Rectangle Width="30" Height="2" RadiusX="1" RadiusY="1"
-                                                   Fill="{DynamicResource Brush.Fresh.Accent}"/>
-                                        <Rectangle Width="30" Height="2" RadiusX="1" RadiusY="1" Margin="0,6,0,0"
-                                                   Fill="{DynamicResource Brush.Fresh.Accent}"/>
-                                        <Rectangle Width="30" Height="2" RadiusX="1" RadiusY="1" Margin="0,6,0,0"
-                                                   Fill="{DynamicResource Brush.Fresh.Accent}"/>
-                                    </StackPanel>
-                                </Grid>
+                            <!-- 1 标题+状态副文（开关按钮本身显示启用/禁用；整条光栅带五项都随策略保存） -->
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="光栅门控" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Brush.Fresh.FgStrong}"/>
+                                    <TextBlock Text="随策略保存" FontSize="10" Margin="7,1,0,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding GrillGateDetailText, FallbackValue=托盘到位即开计时（不检测光栅）}"
+                                           FontSize="10" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+                            </StackPanel>
 
-                                <!-- 1 标题+状态副文（开关按钮本身显示已启用/已关闭；整条光栅带四项都随策略保存） -->
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                            <!-- 2 门控开关（ToggleButton：文字+轨道滑块，按钮自身就是状态显示） -->
+                            <ToggleButton Grid.Column="2" Style="{StaticResource GrillSwitch}"
+                                          VerticalAlignment="Center"
+                                          IsChecked="{Binding EditGrillGate, FallbackValue=False}"
+                                          Content="{Binding GrillGateSwitchText, FallbackValue=禁用}"
+                                          ToolTip="开=两侧光栅让空才计时；关=托盘到位即计时（随策略保存）。"/>
+
+                            <!-- 3 竖分隔 -->
+                            <Border Grid.Column="3" Width="1" Margin="8,3"
+                                    Background="{DynamicResource Brush.Fresh.PanelBorder}"/>
+
+                            <!-- 4 报警总开关 + 报警延时（V0.0.127 新增延时项，V0.0.130 并入单行同格）：
+                                 开关=计时中被挡是否进入报警链；延时=被挡持续达到该秒数才报警
+                                 （滤掉托盘/料车掠过与瞬时抖动，0=立即=老行为）——同组同基线。 -->
+                            <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="光栅报警" VerticalAlignment="Center"
+                                           ToolTip="{Binding GrillAlarmSwitchToolTip, FallbackValue='开：计时中光栅被挡并持续超过延时才报警（仓位红灯+机台蜂鸣）。随策略保存，激活后生效。'}"/>
+                                <ToggleButton Style="{StaticResource GrillSwitch}"
+                                              VerticalAlignment="Center" Margin="8,0,0,0"
+                                              IsChecked="{Binding IsGrillAlarmEnabled, FallbackValue=True}"
+                                              Content="{Binding GrillAlarmSwitchText, FallbackValue=开启}"
+                                              ToolTip="关=不报警（门控不受影响）；开=被挡并持续超过延时才报警。随策略保存，激活后生效。"/>
+                                <TextBlock Text="延时" VerticalAlignment="Center" FontSize="11" Margin="10,0,0,0"
+                                           Foreground="{DynamicResource Brush.Fresh.FgDim}"
+                                           ToolTip="{Binding GrillAlarmDelayToolTip, FallbackValue='被挡持续 1 秒才报警。范围 0~60 秒。随策略保存，激活后生效。'}"/>
+                                <TextBox Style="{StaticResource FreshInput}" Width="46"
+                                         Margin="5,0,0,0" VerticalAlignment="Center"
+                                         Text="{Binding EditGrillAlarmDelayText, FallbackValue=1, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="{Binding GrillAlarmDelayToolTip, FallbackValue='被挡持续 1 秒才报警。范围 0~60 秒。随策略保存，激活后生效。'}"/>
+                                <TextBlock Text="秒" VerticalAlignment="Center" Margin="3,0,0,0" FontSize="11"
+                                           Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+                            </StackPanel>
+
+                            <!-- 5 竖分隔 -->
+                            <Border Grid.Column="5" Width="1" Margin="8,3"
+                                    Background="{DynamicResource Brush.Fresh.PanelBorder}"/>
+
+                            <!-- 6 信号类型（策略字段，随策略保存/激活）：常开/常闭一体式分段控件——
+                                 外框浅底圆角胶囊，选中一枚蓝底反白；MinWidth 已撤（V0.0.130 缩宽保单行） -->
+                            <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="信号类型" VerticalAlignment="Center"
+                                           ToolTip="{Binding GrillSignalToolTip, FallbackValue='常闭：遮挡=OFF（缺省）。随策略保存，激活后生效。'}"/>
+                                <Border CornerRadius="5" BorderThickness="1" Padding="3" Margin="8,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource Brush.Fresh.CanvasBg}"
+                                        BorderBrush="{DynamicResource Brush.Fresh.Border}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="光栅门控" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource Brush.Fresh.FgStrong}"/>
-                                        <TextBlock Text="随策略保存" FontSize="10" Margin="7,1,0,0"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
+                                        <RadioButton Style="{StaticResource GrillSegment}" Content="常开"
+                                                     GroupName="GrillPolarity"
+                                                     IsChecked="{Binding IsGrillNormallyOpen, FallbackValue=False}"
+                                                     ToolTip="常开：被挡=ON、让空=OFF。随策略保存。"/>
+                                        <RadioButton Style="{StaticResource GrillSegment}" Content="常闭" Margin="2,0,0,0"
+                                                     GroupName="GrillPolarity"
+                                                     IsChecked="{Binding IsGrillNormallyClosed, FallbackValue=True}"
+                                                     ToolTip="常闭：被挡=OFF、让空=ON（常闭安全光栅，缺省）。随策略保存。"/>
                                     </StackPanel>
-                                    <TextBlock Text="{Binding GrillGateDetailText, FallbackValue=托盘到位即开计时（不检测光栅）}"
-                                               FontSize="10" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
-                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
-                                </StackPanel>
+                                </Border>
+                            </StackPanel>
 
-                                <!-- 2 门控开关（ToggleButton：文字+轨道滑块，按钮自身就是状态显示）——
-                                     紧贴标题右侧（不推到行尾），标题与开关一眼同组 -->
-                                <ToggleButton Grid.Column="2" Style="{StaticResource GrillSwitch}"
-                                              HorizontalAlignment="Left" VerticalAlignment="Center"
-                                              IsChecked="{Binding EditGrillGate, FallbackValue=False}"
-                                              Content="{Binding GrillGateSwitchText, FallbackValue=已关闭}"
-                                              ToolTip="开=两侧光栅让空才计时；关=托盘到位即计时（随策略保存）。"/>
-                            </Grid>
+                            <!-- 7 竖分隔 -->
+                            <Border Grid.Column="7" Width="1" Margin="8,3"
+                                    Background="{DynamicResource Brush.Fresh.PanelBorder}"/>
 
-                            <!-- ================= 行2：光栅报警 / 信号类型 / 报警解除 =================
-                                 缩进 54 = 标志物宽 42 + 右间距 12：与行1 的标题文字左缘对齐 -->
-                            <Grid Grid.Row="1" Margin="54,7,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-
-                                <!-- 0 报警总开关 + 报警延时（V0.0.127 新增延时项）——同一格单行：
-                                     开关：开=计时中被挡即进入报警链（是否立即亮灯看延时）；
-                                     延时：被挡**持续**达到该秒数才报警，滤掉托盘/料车掠过与瞬时抖动
-                                     （现场误报反馈）。0=立即=老行为。 -->
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="光栅报警" VerticalAlignment="Center"
-                                               ToolTip="{Binding GrillAlarmSwitchToolTip, FallbackValue='开：计时中光栅被挡并持续超过延时才报警（仓位红灯+机台蜂鸣）。随策略保存，激活后生效。'}"/>
-                                    <ToggleButton Style="{StaticResource GrillSwitch}"
-                                                  VerticalAlignment="Center" Margin="8,0,0,0"
-                                                  IsChecked="{Binding IsGrillAlarmEnabled, FallbackValue=True}"
-                                                  Content="{Binding GrillAlarmSwitchText, FallbackValue=已开启}"
-                                                  ToolTip="关=不报警（门控不受影响）；开=被挡并持续超过延时才报警。随策略保存，激活后生效。"/>
-                                    <TextBlock Text="延时" VerticalAlignment="Center" FontSize="11" Margin="12,0,0,0"
-                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"
-                                               ToolTip="{Binding GrillAlarmDelayToolTip, FallbackValue='被挡持续 1 秒才报警。范围 0~60 秒。随策略保存，激活后生效。'}"/>
-                                    <TextBox Style="{StaticResource FreshInput}" Width="46"
-                                             Margin="6,0,0,0" VerticalAlignment="Center"
-                                             Text="{Binding EditGrillAlarmDelayText, FallbackValue=1, UpdateSourceTrigger=PropertyChanged}"
-                                             ToolTip="{Binding GrillAlarmDelayToolTip, FallbackValue='被挡持续 1 秒才报警。范围 0~60 秒。随策略保存，激活后生效。'}"/>
-                                    <TextBlock Text="秒" VerticalAlignment="Center" Margin="3,0,0,0" FontSize="11"
-                                               Foreground="{DynamicResource Brush.Fresh.FgDim}"/>
-                                </StackPanel>
-
-                                <!-- 1 竖分隔 -->
-                                <Border Grid.Column="1" Width="1" Margin="10,3"
-                                        Background="{DynamicResource Brush.Fresh.PanelBorder}"/>
-
-                                <!-- 2 信号类型（策略字段，随策略保存/激活）：常开/常闭一体式分段控件——
-                                     外框浅底圆角胶囊，选中一枚蓝底反白；触摸目标高≈35px。
-                                     外框给 MinWidth：窗口变窄时宁可留白也不压扁分段按钮 -->
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="信号类型" VerticalAlignment="Center"
-                                               ToolTip="{Binding GrillSignalToolTip, FallbackValue='常闭：遮挡=OFF（缺省）。随策略保存，激活后生效。'}"/>
-                                    <Border CornerRadius="5" BorderThickness="1" Padding="3" Margin="8,0,0,0"
-                                            VerticalAlignment="Center" MinWidth="112"
-                                            Background="{DynamicResource Brush.Fresh.CanvasBg}"
-                                            BorderBrush="{DynamicResource Brush.Fresh.Border}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <RadioButton Style="{StaticResource GrillSegment}" Content="常开"
-                                                         GroupName="GrillPolarity"
-                                                         IsChecked="{Binding IsGrillNormallyOpen, FallbackValue=False}"
-                                                         ToolTip="常开：被挡=ON、让空=OFF。随策略保存。"/>
-                                            <RadioButton Style="{StaticResource GrillSegment}" Content="常闭" Margin="2,0,0,0"
-                                                         GroupName="GrillPolarity"
-                                                         IsChecked="{Binding IsGrillNormallyClosed, FallbackValue=True}"
-                                                         ToolTip="常闭：被挡=OFF、让空=ON（常闭安全光栅，缺省）。随策略保存。"/>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-
-                                <!-- 3 竖分隔 -->
-                                <Border Grid.Column="3" Width="1" Margin="10,3"
-                                        Background="{DynamicResource Brush.Fresh.PanelBorder}"/>
-
-                                <!-- 4 报警解除（策略字段，随策略保存/激活）：人工/自动一体式分段控件，同信号类型 -->
-                                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="报警解除" VerticalAlignment="Center"
-                                               ToolTip="{Binding GrillResetModeToolTip, FallbackValue='人工：报警后不自动解除，在报警复位窗确认。随策略保存，激活后生效。'}"/>
-                                    <Border CornerRadius="5" BorderThickness="1" Padding="3" Margin="8,0,0,0"
-                                            VerticalAlignment="Center" MinWidth="112"
-                                            Background="{DynamicResource Brush.Fresh.CanvasBg}"
-                                            BorderBrush="{DynamicResource Brush.Fresh.Border}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <RadioButton Style="{StaticResource GrillSegment}" Content="人工"
-                                                         GroupName="GrillReset"
-                                                         IsChecked="{Binding IsGrillManualReset, FallbackValue=True}"
-                                                         ToolTip="人工：报警后不自动解除，在报警复位窗确认。随策略保存。"/>
-                                            <RadioButton Style="{StaticResource GrillSegment}" Content="自动" Margin="2,0,0,0"
-                                                         GroupName="GrillReset"
-                                                         IsChecked="{Binding IsGrillAutoReset, FallbackValue=False}"
-                                                         ToolTip="自动：两侧光栅让空即解除报警。随策略保存。"/>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-                            </Grid>
+                            <!-- 8 报警解除（策略字段，随策略保存/激活）：人工/自动一体式分段控件，同信号类型 -->
+                            <StackPanel Grid.Column="8" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="报警解除" VerticalAlignment="Center"
+                                           ToolTip="{Binding GrillResetModeToolTip, FallbackValue='人工：报警后不自动解除，在报警复位窗确认。随策略保存，激活后生效。'}"/>
+                                <Border CornerRadius="5" BorderThickness="1" Padding="3" Margin="8,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource Brush.Fresh.CanvasBg}"
+                                        BorderBrush="{DynamicResource Brush.Fresh.Border}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <RadioButton Style="{StaticResource GrillSegment}" Content="人工"
+                                                     GroupName="GrillReset"
+                                                     IsChecked="{Binding IsGrillManualReset, FallbackValue=True}"
+                                                     ToolTip="人工：报警后不自动解除，在报警复位窗确认。随策略保存。"/>
+                                        <RadioButton Style="{StaticResource GrillSegment}" Content="自动" Margin="2,0,0,0"
+                                                     GroupName="GrillReset"
+                                                     IsChecked="{Binding IsGrillAutoReset, FallbackValue=False}"
+                                                     ToolTip="自动：两侧光栅让空即解除报警。随策略保存。"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </Grid>
                     </Border>
 

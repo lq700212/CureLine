@@ -140,10 +140,30 @@ public sealed class DialogService : IDialogService
         ShowConfirmWindow(message, title, confirmOnly: false);
 
     /// <summary>
+    /// 给弹窗挂 Owner（有主时 CenterOwner 居主窗中央）。【V0.0.130 启动错误弹窗修复】
+    /// WPF 在 Application.MainWindow 为 null 时会自动把"第一个构造出来的 Window"
+    /// 设为 MainWindow——若随后把 Owner 设成 Application.MainWindow，而目标恰好就是
+    /// 这个窗口自己，就抛 InvalidOperationException（"无法将 Owner 属性设置为其本身"）。
+    /// 现场表现为启动时弹"程序遇到意外错误"。这里统一排除自身（对齐 CimGateway
+    /// DialogService.Prep<T>）。
+    /// </summary>
+    private static T Prep<T>(T w, Window? owner = null) where T : Window
+    {
+        var target = owner ?? Application.Current?.MainWindow;
+        // 只挂当前可见的窗口：已关闭的启动授权窗可能仍被 Application.MainWindow 引用，
+        // 挂上去会把弹窗变成"已关闭窗口的从属窗"。
+        if (target != null && !ReferenceEquals(w, target) && target.IsVisible)
+            w.Owner = target;
+        return w;
+    }
+
+    /// <summary>
     /// 自绘确认/提示窗唯一入口（V0.0.126）：替代原生 MessageBox（系统灰底方框与
     /// 软件圆角主题风格不搭）。必须在 UI 线程创建窗口；后台调用兜底封送回 UI。
     /// Owner 取当前活动窗口（嵌套模态时挂在最上层弹窗下，防确认框被父窗盖住），
-    /// 无活动窗回落主窗。返回值=点主按钮（确认/知道了）为 true，取消/✕/Esc=false。
+    /// 无活动窗回落主窗；都没有（主窗未建）则不挂 Owner、居中屏幕（V0.0.130：
+    /// 上次会把自动成为 MainWindow 的窗口自身设成 Owner → 抛"无法将 Owner 属性
+    /// 设置为其本身"）。返回值=点主按钮（确认/知道了）为 true，取消/✕/Esc=false。
     /// </summary>
     private static bool ShowConfirmWindow(string message, string title, bool confirmOnly)
     {
@@ -152,11 +172,11 @@ public sealed class DialogService : IDialogService
             return app.Dispatcher.Invoke(() => ShowConfirmWindow(message, title, confirmOnly));
 
         ConfirmWindow? win = null;
-        win = new ConfirmWindow
-        {
-            Owner = CurrentActiveWindow() ?? app?.MainWindow,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
+        win = new ConfirmWindow();
+        Prep(win, CurrentActiveWindow() ?? app?.MainWindow);
+        win.WindowStartupLocation = win.Owner != null
+            ? WindowStartupLocation.CenterOwner
+            : WindowStartupLocation.CenterScreen;
         var vm = new ConfirmDialogViewModel(title, message, confirmOnly, () => win?.Close());
         win.Present(vm);
         return vm.Result;
@@ -185,11 +205,10 @@ public sealed class DialogService : IDialogService
     public bool ShowPointTable()
     {
         // 生产装配：VM 在服务里 new（测试绕过此窗直接实例化 VM 用 Fake 桩）。
-        var win = new PointTableWindow
+        var win = Prep(new PointTableWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new PointTableViewModel(new DialogService()),
-        };
+        });
         return win.ShowDialog() == true;
     }
 
@@ -205,22 +224,20 @@ public sealed class DialogService : IDialogService
         int levels = Math.Max(CureLine.Core.Curing.SlotLocationCode.Levels,
             config?.Devices.SelectMany(d => d.Bindings)
                 .Where(b => b.Level > 0).Select(b => b.Level).DefaultIfEmpty(1).Max() ?? 3);
-        var win = new CuringPolicyWindow
+        var win = Prep(new CuringPolicyWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new CuringPolicyViewModel(new DialogService(), racks, levels),
-        };
+        });
         return win.ShowDialog() == true;
     }
 
     public void ShowIoTest(CureLine.Core.Comms.IPointTableBus bus, CureLine.Core.Comms.PointTableConfig config)
     {
         // 生产装配：测试窗共享主窗总线（不自建 TCP——对齐 AgingTestSystem V1.23）。
-        var win = new IoTestWindow
+        var win = Prep(new IoTestWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new IoTestViewModel(bus, config),
-        };
+        });
         win.ShowDialog();
     }
 
@@ -231,11 +248,10 @@ public sealed class DialogService : IDialogService
         App.WaitDatabaseBootstrap();
         // 生产装配：VM 在服务里 new（测试用 Fake 桩带出预置结果）。
         var vm = new LoginViewModel();
-        var win = new LoginWindow
+        var win = Prep(new LoginWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = vm,
-        };
+        });
         return win.ShowDialog() == true ? (vm.LoginName, vm.Role!.Value) : null;
     }
 
@@ -244,11 +260,10 @@ public sealed class DialogService : IDialogService
         // 后台建表/播种收口（门禁已保证登录过；此处仅防御账号窗先于启动任务完成）。
         App.WaitDatabaseBootstrap();
         // 生产装配：用户管理窗（admin/dev 门禁在主窗；窗内授权再按实际角色）。
-        var win = new AccountManagerWindow
+        var win = Prep(new AccountManagerWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new AccountManagerViewModel(new DialogService(), actor),
-        };
+        });
         win.ShowDialog();
     }
 
@@ -257,35 +272,32 @@ public sealed class DialogService : IDialogService
         // 生产装配：工单窗（门禁在 VM——角色不够的编辑区禁用）。
         // 物料上传动作接单线过账服务（Poster 现读盘上工单发 API0032）。
         // 工位布局开关（单/双工位面板）随开着窗那一刻的 [CuringMes] 配置。
-        var win = new WorkOrderWindow
+        var win = Prep(new WorkOrderWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new WorkOrderViewModel(new DialogService(), currentRole,
                 uploadMaterial: side => CuringMesPosterHolder.Default?.UploadMaterial(side),
                 postOptions: CuringMesOptions.Load()),
-        };
+        });
         return win.ShowDialog() == true;
     }
 
     public bool ShowMesPostConfig()
     {
         // 生产装配：过账配置窗（L4 门禁在主窗；VM 在服务里 new，测试用 Fake 桩）。
-        var win = new MesPostConfigWindow
+        var win = Prep(new MesPostConfigWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new MesPostConfigViewModel(new DialogService()),
-        };
+        });
         return win.ShowDialog() == true;
     }
 
     public bool ShowScannerConfig()
     {
         // 生产装配：扫码枪配置窗（dev 门禁在主窗；VM 在服务里 new，测试用 Fake 桩）。
-        var win = new ScannerConfigWindow
+        var win = Prep(new ScannerConfigWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new ScannerConfigViewModel(new DialogService()),
-        };
+        });
         return win.ShowDialog() == true;
     }
 
@@ -295,11 +307,10 @@ public sealed class DialogService : IDialogService
     /// </summary>
     public bool ShowLicenseActivation()
     {
-        var win = new LicenseActivationWindow
+        var win = Prep(new LicenseActivationWindow
         {
-            Owner = Application.Current?.MainWindow,
             DataContext = new CureLine.ViewModels.LicenseActivationViewModel("固化程控"),
-        };
+        });
         return win.ShowDialog() == true;
     }
 
@@ -316,7 +327,7 @@ public sealed class DialogService : IDialogService
             _logWindow = new LogWindow();
             _logWindow.Closed += (_, _) => _logWindow = null;
         }
-        _logWindow.Owner = Application.Current?.MainWindow;
+        Prep(_logWindow);
         _logWindow.Present(snapshot);
         _logWindow.Activate();
     }
@@ -333,7 +344,7 @@ public sealed class DialogService : IDialogService
             _alarmWindow = new GrillAlarmResetWindow();
             _alarmWindow.Closed += (_, _) => _alarmWindow = null;
         }
-        _alarmWindow.Owner = Application.Current?.MainWindow;
+        Prep(_alarmWindow);
         _alarmWindow.Present(presenter);
         _alarmWindow.Activate();
     }
@@ -351,10 +362,7 @@ public sealed class DialogService : IDialogService
     {
         // 模态窗：报表是"看一眼就走"的功能（与报警确认那种常驻弹窗不同）。
         // VM 在这里 new（测试绕过此窗直接实例化 VM 用 Fake 桩，同其它窗口径）。
-        var win = new TraceReportWindow
-        {
-            Owner = Application.Current?.MainWindow,
-        };
+        var win = Prep(new TraceReportWindow());
         win.Present(new TraceReportViewModel(store, askSavePath, locationGroups));
     }
 
@@ -367,10 +375,7 @@ public sealed class DialogService : IDialogService
     public void ShowScanNotice(string title, string message, string detail)
     {
         ScanNoticeWindow? win = null;
-        win = new ScanNoticeWindow
-        {
-            Owner = Application.Current?.MainWindow,
-        };
+        win = Prep(new ScanNoticeWindow());
         // VM 的关闭回调指向窗：按钮点【知道了】→ VM 命令 → 收窗 → ShowDialog 返回。
         win.Present(new ScanNoticeViewModel(title, message, detail, () => win?.Close()));
     }
@@ -381,10 +386,7 @@ public sealed class DialogService : IDialogService
     /// </summary>
     public void ShowSlotBinding(SlotBindingSession session, SlotProductTraceStore trace)
     {
-        var win = new SlotBindingWindow
-        {
-            Owner = Application.Current?.MainWindow,
-        };
+        var win = Prep(new SlotBindingWindow());
         win.Present(new SlotBindingViewModel(session, trace, Confirm,
             log: m => LocalLogService.Write(m)));
     }
@@ -395,10 +397,7 @@ public sealed class DialogService : IDialogService
     public SlotReloadChoice AskSlotReloadBasis(SlotReloadPrompt prompt)
     {
         SlotReloadWindow? win = null;
-        win = new SlotReloadWindow
-        {
-            Owner = Application.Current?.MainWindow,
-        };
+        win = Prep(new SlotReloadWindow());
         var vm = new SlotReloadViewModel(prompt, () => win?.Close());
         win.Present(vm);
         return vm.Choice;

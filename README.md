@@ -36,7 +36,9 @@ IO 耦合器（Modbus TCP）**30 仓位**程控（双架 60）：
   人工确认才解除；**被挡持续超过延时才报**（托盘/料车掠过、手瞬时伸入不误报）；
   上料未确认期间静默不误报。
 - **工艺策略窗**：时长三级覆盖（仓位 > 层 > 全局），画布点格子直接改、
-  框选批量应用；时/分单位切换全界面联动。
+  框选批量应用；时/分单位切换全界面联动；光栅控制带单行五项随策略保存；
+  预置模板单按钮【套用为自定义策略（保存并激活）】固定落到「自定义」，
+  自定义策略【激活并生效】【仅保存】。
 - **机台总监塔灯**：红 = 报警（+蜂鸣长鸣）/ 绿 = 运转中 / 黄 = 待料，
   全机聚合自动写灯。
 
@@ -357,7 +359,7 @@ CureLine/
 │   ├── CureLine.Core/    共享业务：IO 点表 / 固化工艺 / 过账 / 通讯底座 / VM 基建
 │   ├── CureStation/      程序①固化程控（30 仓位主窗 + 6 功能窗 + 双主题）
 │   └── CimGateway/       程序②CIM 整线过账（网关视图 + 配置/调试/日志窗）
-├── tests/CureLine.Tests/ 713 例 xUnit（本地桩 MES / 状态机桩 / Fake 对话框）
+├── tests/CureLine.Tests/ 733 例 xUnit（本地桩 MES / 状态机桩 / Fake 对话框）
 ├── extern/kaleidoscope/  子模块（独立仓库 V2.11.2）：Modbus/HSL 通讯 + Flowing 原语 + Security 薄封装（Release 自动 Obfuscar 混淆）+ 原生授权核 native/KxSecurityNative（ReleaseGuard 去明文）+ Tools 加固工具（build-native/make-integrity/harden-release/obfuscate-host/IntegritySigner）
 ├── docs/                 拆分设计 + 培训手册（md/pdf）+ 配图 docs/images/
 ├── tools/build.ps1       一键构建/测试/发版（子模块原生核 + 子模块按配置建并自动混淆 + 无兜底/native 哈希/库混淆断言 + harden-release 加固（guard native + 签名 integrity.dat）+ 打包）

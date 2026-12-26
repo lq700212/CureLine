@@ -275,6 +275,25 @@ public sealed class SlotCuringMachine : IDisposable
     /// 后台读完库、把结果缓存进内存，provider 只取缓存。
     /// </summary>
     private readonly Func<IReadOnlyDictionary<(int, int), SlotRuntimeState>?>? _restoreProvider;
+
+    /// <summary>
+    /// 【V0.0.130 恢复闸】恢复源尚未就绪（宿主后台读库中）：此刻首轮总线扫描送来的
+    /// "托盘在架"边沿绝不能按"新到位"开计时——那会把断电前已固化的时长清零，从 24
+    /// 小时重新倒计时，并覆盖掉数据库里的恢复起点（V0.0.129 现场复测"时间还是从
+    /// 24 小时重新倒计时"的根因：ConnectionChanged 先触发对齐时数据未就绪→延后，
+    /// 同一拍紧接着的 PointChanged 托盘边沿却走了 OnTrayArrived 重计）。
+    /// 置位期间 OnPointChanged 的托盘边沿静默，等宿主读完库后调 AlignFromSnapshot
+    /// 按快照 + 恢复记录统一对齐；拿到恢复源（非 null）后自动落回 false。
+    /// </summary>
+    private bool _restorePending;
+
+    /// <summary>
+    /// 【V0.0.130】本进程启动后已经处理过（对齐/首次边沿）的库位——这些库位之后的
+    /// 托盘边沿一律按正常新流程（重新计时）；只有尚未处理过的库位才允许从恢复源续算。
+    /// 防止"托盘离开后旧恢复记录复活"（离开→新托盘到位应重新计时）与断连重连重复套用。
+    /// </summary>
+    private readonly HashSet<(int Rack, int Level)> _restoreSettled = new();
+
     private readonly Dictionary<(int Rack, int Level), SlotRuntime> _slots = new();
     /// <summary>
     /// 灯写执行器（库原语 DedupEffectSink，V0.0.106 换库）：期望值簿（同值
@@ -479,9 +498,31 @@ public sealed class SlotCuringMachine : IDisposable
             {
                 var rt = GetOrAdd(key.Rack, key.Level);
                 if (e.State)
-                    OnTrayArrived(rt, key.Rack, key.Level, realEdge: true);
+                {
+                    if (_restorePending)
+                    {
+                        // 【V0.0.130 恢复闸】宿主还没读完库：这个"托盘在架"边沿很可能是
+                        // 首轮扫描首次带出的在架托盘，绝不能当"新到位"开 24 小时计时
+                        // ——静默丢弃本次边沿，等宿主读完库后的 AlignFromSnapshot 按
+                        // 快照 + 恢复记录统一对齐（对齐会遍历快照里所有在架托盘）。
+                    }
+                    else if (TryRestoreFromProvider(rt, key.Rack, key.Level))
+                    {
+                        // 【V0.0.130】恢复已就绪但启动对齐时快照里还没有这个托盘
+                        // （总线尚未连上 / 部分耦合器离线永远不会触发 ConnectionChanged(true)）：
+                        // 首次边沿按恢复记录续算，而不是从 24 小时重新开始。
+                    }
+                    else
+                    {
+                        _restoreSettled.Add((key.Rack, key.Level));
+                        OnTrayArrived(rt, key.Rack, key.Level, realEdge: true);
+                    }
+                }
                 else
+                {
+                    _restoreSettled.Add((key.Rack, key.Level));
                     OnTrayLeft(rt, key.Rack, key.Level);
+                }
             }
             // defer 档：到位/离开边沿的灭灯/亮灯写总线移到锁外（见类头"锁瘦身"）
             FlushDeferredIo();
@@ -753,6 +794,8 @@ public sealed class SlotCuringMachine : IDisposable
             // 开始计时"——那会把断电前的固化时长清零（用户现场反馈的 19 小时
             // 变 24 小时正是这个坑）。provider 为 null（压根没注入恢复能力）
             // → 走老行为：重新计时（Core 独立使用/首次启动无库记录）。
+            // 【V0.0.130】未就绪状态记进 _restorePending：同一拍紧跟的托盘在架
+            // 边沿（PointChanged）也不能重计（见 OnPointChanged）。
             Dictionary<(int Rack, int Level), SlotRuntimeState>? saved = null;
             bool restorePending = false;
             if (_restoreProvider != null)
@@ -765,16 +808,10 @@ public sealed class SlotCuringMachine : IDisposable
                 }
                 else
                 {
-                    // 记录合法性过滤：时长 ≤0 或 Curing 缺起点 → 视为脏数据丢弃走重计。
-                    saved = source
-                        .Where(r => r.Value.TotalMinutes > 0 && (
-                            r.Value.Phase == SlotPhase.Done ||
-                            r.Value.Phase == SlotPhase.Terminated ||
-                            (r.Value.Phase == SlotPhase.Curing && r.Value.StartedAt != null)))
-                        .GroupBy(r => r.Key)
-                        .ToDictionary(g => g.Key, g => g.First().Value);
+                    saved = FilterRestoreRecords(source);
                 }
             }
+            _restorePending = restorePending;
             if (restorePending)
             {
                 // 延后本次对齐（不改动任何仓位状态）——宿主读完库后会重试。
@@ -789,17 +826,68 @@ public sealed class SlotCuringMachine : IDisposable
                 var rt = GetOrAdd(key.Rack, key.Level);
                 if (rt.Phase != SlotPhase.Idle)
                     continue; // 已在流程中（幂等）
-                if (saved != null && saved.TryGetValue((key.Rack, key.Level), out var rec))
+                var slotKey = (key.Rack, key.Level);
+                if (saved != null && !_restoreSettled.Contains(slotKey) &&
+                    saved.TryGetValue(slotKey, out var rec))
                 {
+                    _restoreSettled.Add(slotKey);
                     RestoreFromRecord(rt, key.Rack, key.Level, rec);
                     continue;
                 }
+                _restoreSettled.Add(slotKey);
                 _log($"架{key.Rack}层{key.Level} 重启对齐：托盘在架，重新开始计时");
                 OnTrayArrived(rt, key.Rack, key.Level, realEdge: false);
             }
             // defer 档：对齐后的全量补写浪潮在锁外逐盏真写（几十盏 × RMW）
             FlushDeferredIo();
         }
+    }
+
+    /// <summary>
+    /// 恢复记录合法性过滤（V0.0.130 从 AlignFromSnapshot 抽出——快照对齐与首轮
+    /// 托盘边沿两条恢复路径共用这一处口径）：时长 ≤0 或 Curing 缺起点 → 视为
+    /// 脏数据丢弃（走重计）。同键重复取第一条。
+    /// </summary>
+    private static Dictionary<(int Rack, int Level), SlotRuntimeState> FilterRestoreRecords(
+        IReadOnlyDictionary<(int, int), SlotRuntimeState> source) =>
+        source
+            .Where(r => r.Value.TotalMinutes > 0 && (
+                r.Value.Phase == SlotPhase.Done ||
+                r.Value.Phase == SlotPhase.Terminated ||
+                (r.Value.Phase == SlotPhase.Curing && r.Value.StartedAt != null)))
+            .GroupBy(r => r.Key)
+            .ToDictionary(g => g.Key, g => g.First().Value);
+
+    /// <summary>
+    /// 【V0.0.130】托盘在架边沿到达时尝试按宿主恢复记录续算（启动恢复窗口期用）：
+    /// 恢复已就绪、但启动对齐时快照里还没看到这个托盘（总线尚未连上；或部分
+    /// 耦合器离线 → nowConnected 恒 false → 永远不会触发 ConnectionChanged(true)
+    /// 的再次对齐）——首次边沿必须按恢复记录续算，不能从 24 小时重新倒计时。
+    ///
+    /// 只对尚未处理过的库位（_restoreSettled）且状态机 Idle 生效：本进程已经恢复/
+    /// 新到位/离开过的库位之后一律走正常新流程，旧恢复记录不能复活。
+    /// 线程：_sync 锁内调（与 AlignFromSnapshot 同口径）。
+    /// </summary>
+    private bool TryRestoreFromProvider(SlotRuntime rt, int rack, int level)
+    {
+        if (_restoreProvider == null)
+            return false;
+        var slotKey = (rack, level);
+        if (rt.Phase != SlotPhase.Idle || _restoreSettled.Contains(slotKey))
+            return false;
+        var source = _restoreProvider();
+        if (source == null)
+            return false; // 未就绪（正常已被 _restorePending 挡住，双保险）
+        if (!source.TryGetValue(slotKey, out var rec))
+            return false;
+        if (!(rec.TotalMinutes > 0 && (
+                rec.Phase == SlotPhase.Done ||
+                rec.Phase == SlotPhase.Terminated ||
+                (rec.Phase == SlotPhase.Curing && rec.StartedAt != null))))
+            return false; // 脏记录 → 走正常重计
+        _restoreSettled.Add(slotKey);
+        RestoreFromRecord(rt, rack, level, rec);
+        return true;
     }
 
     /// <summary>
@@ -1389,22 +1477,65 @@ public sealed class SlotCuringMachine : IDisposable
         _lampSink.Ensure(new IoPointKey(false, role, rack, level), state);
 
     /// <summary>
+    /// 蜂鸣器写日志去重状态（与 <see cref="_buzzerNoteGate"/> 配套）：记录上一次
+    /// 打印的蜂鸣器写入结果文案——写入失败不记账会被逐拍补写，同结果连续重试
+    /// 不再重复刷日志（铁律 4 只记边沿）。
+    /// </summary>
+    private string _lastBuzzerWriteNote = "";
+    private readonly object _buzzerNoteGate = new();
+
+    /// <summary>
     /// 灯写真执行口（库 apply 注入）：写当前总线，返回 true=成功（库记账）。
     /// 异常只兜"总线已释放"等极端竞态（正常失败走 false 不抛）——记边沿
     /// 日志后返 false，库按失败处理不记账、下轮补写（保住原"写灯异常"
     /// 排障口径）。_bus 每次现取（Attach 换总线后自动跟随，闭包捕获字段访问）。
+    /// 【V0.0.130】蜂鸣器（IoPointRole.Buzzer）写入结果另进业务日志（见
+    /// <see cref="LogBuzzerWrite"/>）——现场用日志确认报警是否真实驱动了蜂鸣器。
     /// </summary>
     private bool WriteLampThroughBus(IoPointKey key, bool state)
     {
+        bool ok;
         try
         {
-            return _bus.WritePoint(key, state);
+            ok = _bus.WritePoint(key, state);
         }
         catch (Exception ex)
         {
             _log($"架{key.Rack}层{key.Level} 写灯异常：{ex.Message}");
-            return false;
+            ok = false;
         }
+        if (key.Role == IoPointRole.Buzzer)
+            LogBuzzerWrite(state, ok);
+        return ok;
+    }
+
+    /// <summary>
+    /// 【V0.0.130 蜂鸣器报警监听】蜂鸣器 DO 写入结果进业务日志（现场 grep
+    /// "机台蜂鸣器" 即可确认蜂鸣器有没有被真实驱动）：
+    ///   · ON 写入成功 = 报警真实触发（红灯 + 蜂鸣长鸣已下发到耦合器）；
+    ///   · ON 写入失败 = 报警已报但蜂鸣器未动作（查蜂鸣器 DO 绑定/耦合器在线，
+    ///     失败不记账，下一拍 Pump 自动补写）；
+    ///   · OFF 写入成功 = 报警解除（复位/放行/取件停鸣）；
+    ///   · OFF 写入失败 = 蜂鸣器可能仍在响（同样下轮自动补写）。
+    /// 去重：成功写入由 DedupEffectSink 记账后稳态不再重写；失败不记账会被逐拍
+    /// 重试，故与上次打印结果相同的文案静默（不会每秒刷屏）。
+    /// </summary>
+    private void LogBuzzerWrite(bool state, bool ok)
+    {
+        string note = state
+            ? (ok
+                ? "机台蜂鸣器：报警长鸣 ON（写入成功）——报警已真实触发"
+                : "机台蜂鸣器：报警长鸣 ON 写入失败（报警已报但蜂鸣器未动作；请查蜂鸣器 DO 绑定/耦合器在线，心跳将自动补写）")
+            : (ok
+                ? "机台蜂鸣器：报警解除 OFF（写入成功）"
+                : "机台蜂鸣器：报警解除 OFF 写入失败（蜂鸣器可能仍在响；心跳将自动补写）");
+        lock (_buzzerNoteGate)
+        {
+            if (_lastBuzzerWriteNote == note)
+                return;
+            _lastBuzzerWriteNote = note;
+        }
+        _log(note);
     }
 
     /// <summary>
