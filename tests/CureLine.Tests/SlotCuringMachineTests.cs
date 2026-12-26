@@ -857,36 +857,6 @@ public class SlotCuringMachineTests
     }
 
     [Fact]
-    public void RestoreRecord_GrillStillBlocked_ReraisesAlarm()
-    {
-        // 断电续算路径（RestoreFromRecord 复核）：重启恢复计时 + 人手仍在架内 → 重新报警
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        var (bus, machine1, _) = MakePersisted(persist: true,
-            new CuringPolicy { Name = "T", GlobalMinutes = 60, PersistMinutes = true });
-        using (machine1)
-        {
-            bus.SetInput(Tray(1, 1), true);
-            _now += TimeSpan.FromMinutes(10);  // 计了 10 分断电（落盘 Curing 记录）
-        }
-
-        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60, PersistMinutes = true };
-        var logs2 = new List<string>();
-        var machine2 = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs2.Add);
-        using (machine2)
-        {
-            // 常闭口径（V0.0.99 用户现场实测为缺省）：OFF=被挡 —— 本例不注入
-            // 极性 provider，走状态机缺省，故用电平 false 表示"人手还在架内"。
-            bus.SetSnapshotSilently(GrillL(1, 1), false); // 重启时人手还在架内
-            machine2.AlignFromSnapshot();
-
-            Assert.Equal(SlotPhase.Curing, machine2.GetStatus(1, 1)!.Phase);
-            Assert.True(Wrote(bus.Writes, Lamp(IoPointRole.LampRed, 1, 1), true));
-            Assert.Contains(logs2, m => m.Contains("报警"));
-        }
-    }
-
-    [Fact]
     public void GrillClearAfterAlarm_ResetsOnlyWhenBothSidesClear()
     {
         // 双光栅组合口径：一侧让空另一侧仍挡=人手还在架区，不复位；
@@ -1095,22 +1065,24 @@ public class SlotCuringMachineTests
     [Fact]
     public void PolicyHotChange_PersistsExtendedMinutes()
     {
-        // 延长同步重写持久化记录：断电恢复按延长后的时长续算（不回退旧值）
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
+        // 延长后抛 RuntimeChanged 边沿（宿主据此把延长后的时长写库）：
+        // 断电恢复按延长后的时长续算（不回退旧值）
         var bus = new ScriptedPointBus();
         var provider = new Boxed<CuringPolicy?>(
-            new CuringPolicy { Name = "T", GlobalMinutes = 60, PersistMinutes = true });
+            new CuringPolicy { Name = "T", GlobalMinutes = 60 });
+        var persisted = new List<(int Rack, int Level)>();
         var machine = new SlotCuringMachine(bus, () => provider.Value, clock: () => _now);
+        machine.RuntimeChanged += (rack, level) => persisted.Add((rack, level));
         bus.PointChanged += (_, e) => machine.OnPointChanged(e);
         using (machine)
         {
-            bus.SetInput(Tray(2, 1), true);   // 落盘 60 分
-            provider.Value = new CuringPolicy { Name = "T2", GlobalMinutes = 1440, PersistMinutes = true };
+            bus.SetInput(Tray(2, 1), true);   // 开计时 60 分
+            persisted.Clear();
+            provider.Value = new CuringPolicy { Name = "T2", GlobalMinutes = 1440 };
             machine.ApplyPolicyHotChange();
 
-            var rec = CuringStateStore.Load()!.Slots.Single(r => r.Rack == 2 && r.Level == 1);
-            Assert.Equal(1440, rec.Minutes);  // 记录已是延长后的值
+            Assert.Equal(1440, machine.GetStatus(2, 1)!.TotalMinutes);  // 时长已延长
+            Assert.Contains((2, 1), persisted);                          // 边沿抛给宿主写库
         }
     }
 
@@ -1148,56 +1120,64 @@ public class SlotCuringMachineTests
         }
     }
 
-    // ---------- 计时状态持久化（PersistMinutes 开关，断电续算） ----------
+    // ---------- 计时状态持久化 / 重启恢复（V0.0.129：宿主驱动，DB 为唯一真源） ----------
 
-    /// <summary>持久化用例的公共装配：TestScope 隔离落盘目录 + 开关策略 + 宿主转发。</summary>
-    private (ScriptedPointBus Bus, SlotCuringMachine Machine, List<string> Logs) MakePersisted(
-        bool persist, CuringPolicy? policy = null)
+    /// <summary>
+    /// 持久化用例的公共装配：状态机 + 捕获 RuntimeChanged 边沿（宿主写库的替身）。
+    /// 恢复源由 restoreProvider 注入（宿主从数据库读回的替身）。
+    /// </summary>
+    private (ScriptedPointBus Bus, SlotCuringMachine Machine, List<string> Logs,
+        List<(int Rack, int Level)> Persisted) MakePersisted(
+        CuringPolicy? policy = null,
+        IReadOnlyDictionary<(int, int), SlotRuntimeState>? restore = null)
     {
         var bus = new ScriptedPointBus();
         var logs = new List<string>();
-        var p = policy ?? new CuringPolicy { Name = "T", GlobalMinutes = 60, PersistMinutes = persist };
-        var machine = new SlotCuringMachine(bus, () => p, clock: () => _now, log: logs.Add);
+        var persisted = new List<(int Rack, int Level)>();
+        var p = policy ?? new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var machine = new SlotCuringMachine(bus, () => p, clock: () => _now, log: logs.Add,
+            restoreProvider: () => restore);
+        machine.RuntimeChanged += (rack, level) => persisted.Add((rack, level));
         bus.PointChanged += (_, e) => machine.OnPointChanged(e); // 宿主转发
-        return (bus, machine, logs);
+        return (bus, machine, logs, persisted);
     }
 
-    [Fact]
-    public void Persist_StartAndDone_WritesStateFile()
+    [Fact(DisplayName = "状态变化抛RuntimeChanged边沿（宿主据此写库）")]
+    public void Persist_StartAndDone_RaisesRuntimeChanged()
     {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        var (bus, machine, _) = MakePersisted(persist: true,
-            new CuringPolicy { Name = "T", GlobalMinutes = 10, PersistMinutes = true });
+        var (bus, machine, _, persisted) = MakePersisted(
+            new CuringPolicy { Name = "T", GlobalMinutes = 10 });
         using (machine)
         {
-            bus.SetInput(Tray(1, 1), true); // 开计时 → 落盘 Curing
-            var book1 = CuringStateStore.Load()!;
-            Assert.Single(book1.Slots, r => r.Rack == 1 && r.Level == 1 &&
-                r.Phase == "Curing" && r.Minutes == 10 && r.StartedAt == _now);
+            bus.SetInput(Tray(1, 1), true); // 开计时 → 抛边沿
+            Assert.Contains((1, 1), persisted);
 
+            persisted.Clear();
             _now += TimeSpan.FromMinutes(10);
-            machine.Pump(_now);             // 到点放行 → 落盘 Done
-            var book2 = CuringStateStore.Load()!;
-            Assert.Single(book2.Slots, r => r.Phase == "Done" && r.Minutes == 10);
+            machine.Pump(_now);             // 到点放行 → 再抛边沿
+            Assert.Contains((1, 1), persisted);
         }
     }
 
-    [Fact]
+    [Fact(DisplayName = "重启恢复_按注入记录续算剩余分钟")]
     public void Persist_Restart_RestoresRemainingMinutes()
     {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        var (bus, machine1, _) = MakePersisted(persist: true);
-        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60, PersistMinutes = true };
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var (bus, machine1, _, _) = MakePersisted(policy);
         using (machine1)
         {
-            bus.SetInput(Tray(1, 1), true);   // 8:00 开计时（落盘 StartedAt=8:00, 60 分）
+            bus.SetInput(Tray(1, 1), true);   // 8:00 开计时（StartedAt=8:00, 60 分）
         }
         _now += TimeSpan.FromMinutes(30);     // 8:30：模拟断电 30 分钟（时间流逝）
 
-        // "重启"：全新状态机（内存全丢），对齐时从文件续算
-        var machine2 = new SlotCuringMachine(bus, () => policy, clock: () => _now);
+        // "重启"：全新状态机（内存全丢），对齐时按宿主注入的恢复记录续算
+        var restore = new Dictionary<(int, int), SlotRuntimeState>
+        {
+            [(1, 1)] = new SlotRuntimeState(1, 1, SlotPhase.Curing,
+                _now.AddMinutes(-30), 60, null),
+        };
+        var machine2 = new SlotCuringMachine(bus, () => policy, clock: () => _now,
+            restoreProvider: () => restore);
         using (machine2)
         {
             machine2.AlignFromSnapshot();
@@ -1207,23 +1187,26 @@ public class SlotCuringMachineTests
         }
     }
 
-    [Fact]
+    [Fact(DisplayName = "重启恢复_已到点保持放行绿灯")]
     public void Persist_DoneRestart_RestoresGreen()
     {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        var (bus, machine1, _) = MakePersisted(persist: true,
-            new CuringPolicy { Name = "T", GlobalMinutes = 10, PersistMinutes = true });
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 10 };
+        var (bus, machine1, _, _) = MakePersisted(policy);
         using (machine1)
         {
             bus.SetInput(Tray(2, 1), true);
             _now += TimeSpan.FromMinutes(10);
-            machine1.Pump(_now);              // 到点放行（落盘 Done）
+            machine1.Pump(_now);              // 到点放行
         }
         bus.Writes.Clear();
 
-        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 10, PersistMinutes = true };
-        var machine2 = new SlotCuringMachine(bus, () => policy, clock: () => _now);
+        var restore = new Dictionary<(int, int), SlotRuntimeState>
+        {
+            [(2, 1)] = new SlotRuntimeState(2, 1, SlotPhase.Done,
+                _now.AddMinutes(-10), 10, null),
+        };
+        var machine2 = new SlotCuringMachine(bus, () => policy, clock: () => _now,
+            restoreProvider: () => restore);
         using (machine2)
         {
             machine2.AlignFromSnapshot();     // 重启恢复：托盘还在架 → 保持放行
@@ -1232,72 +1215,100 @@ public class SlotCuringMachineTests
         }
     }
 
-    [Fact]
-    public void Persist_TrayLeft_RemovesRecord()
+    [Fact(DisplayName = "无恢复源_按重新计时处理（不放行没固化够的货）")]
+    public void Persist_NoRestoreSource_Recounts()
     {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        var (bus, machine, _) = MakePersisted(persist: true);
-        using (machine)
-        {
-            bus.SetInput(Tray(1, 1), true);   // 开计时（落盘）
-            bus.SetInput(Tray(1, 1), false);  // 取件（清记录）
-            var book = CuringStateStore.Load()!;
-            Assert.DoesNotContain(book.Slots, r => r.Rack == 1 && r.Level == 1);
-        }
-    }
-
-    [Fact]
-    public void PersistOff_NoWriteAndIgnoresOldRecords()
-    {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        // 预置旧记录（模拟上次开过开关留下的），本次策略关 → 不得恢复（宁可重计）
-        CuringStateStore.Save(new CuringStateBook
-        {
-            Slots = { new CuringSlotRecord
-                { Rack = 1, Level = 1, Phase = "Curing", StartedAt = _now.AddMinutes(-50), Minutes = 60 } },
-        });
-        var (bus, machine, logs) = MakePersisted(persist: false,
-            new CuringPolicy { Name = "T", GlobalMinutes = 60 }); // PersistMinutes=false
-        using (machine)
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var (bus, machine1, logs, _) = MakePersisted(policy);
+        using (machine1)
         {
             bus.SetInput(Tray(1, 1), true);
-            // 开关关：不重写文件——内容仍是预置的旧记录（StartedAt 未变）
-            var book = CuringStateStore.Load()!;
-            Assert.Single(book.Slots);
-            Assert.Equal(_now.AddMinutes(-50), book.Slots[0].StartedAt);
         }
+        _now += TimeSpan.FromMinutes(50);
 
-        var machine2 = new SlotCuringMachine(bus,
-            () => new CuringPolicy { Name = "T", GlobalMinutes = 60 }, clock: () => _now, log: logs.Add);
+        // 宿主未注入恢复源（首次启动/库里无该库位行）→ 重计
+        var machine2 = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add);
         using (machine2)
         {
             machine2.AlignFromSnapshot();
-            Assert.Contains(logs, m => m.Contains("重新开始计时")); // 旧记录被无视，走重计
+            Assert.Contains(logs, m => m.Contains("重新开始计时"));
+            Assert.Equal(60, machine2.GetStatus(1, 1)!.RemainMinutes); // 重新计满 60 分
         }
     }
 
-    [Fact]
-    public void Persist_CorruptFile_FallsBackToRecount()
+    [Fact(DisplayName = "恢复记录脏数据_丢弃走重新计时")]
+    public void Persist_InvalidRestoreRecord_FallsBackToRecount()
     {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        File.WriteAllText(CuringStateStore.DefaultPath, "{ 不是 JSON");
-        var (bus, machine, logs) = MakePersisted(persist: true);
-        bus.SetSnapshotSilently(Tray(1, 1), true); // 预置托盘在架（不发边沿，不触发落盘覆盖坏文件）
-
-        var machine2 = new SlotCuringMachine(bus,
-            () => new CuringPolicy { Name = "T", GlobalMinutes = 60, PersistMinutes = true },
-            clock: () => _now, log: logs.Add);
-        using (machine)
-        using (machine2)
+        var bus = new ScriptedPointBus();
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var logs = new List<string>();
+        // 脏记录：锁定时长 ≤0 → 视为无效
+        var restore = new Dictionary<(int, int), SlotRuntimeState>
         {
-            machine2.AlignFromSnapshot();
-            Assert.Contains(logs, m => m.Contains("损坏"));         // 坏文件原因进日志
+            [(1, 1)] = new SlotRuntimeState(1, 1, SlotPhase.Curing, _now, 0, null),
+        };
+        bus.SetSnapshotSilently(Tray(1, 1), true); // 预置托盘在架
+
+        var machine = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add,
+            restoreProvider: () => restore);
+        using (machine)
+        {
+            machine.AlignFromSnapshot();
             Assert.Contains(logs, m => m.Contains("重新开始计时")); // 兜底重计，不卡流程
         }
     }
+
+    [Fact(DisplayName = "恢复数据未就绪_本次对齐整体延后（不清零已固化时长）")]
+    public void Persist_RestoreNotReady_DefersAlign()
+    {
+        // 竞态闸：总线连接可能早于数据库读取完成——此刻 provider 返回 null，
+        // 状态机必须**什么都不做**（不能"重新计时"把已固化时长清零）。
+        var bus = new ScriptedPointBus();
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var logs = new List<string>();
+        bus.SetSnapshotSilently(Tray(1, 1), true); // 托盘在架
+
+        var machine = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add,
+            restoreProvider: () => null);   // 恢复数据尚未就绪
+        using (machine)
+        {
+            machine.AlignFromSnapshot();
+
+            // 关键：仓位仍为空（未重新计时），等宿主读完库后再对齐
+            Assert.Null(machine.GetStatus(1, 1));
+            Assert.Contains(logs, m => m.Contains("尚未就绪"));
+            Assert.DoesNotContain(logs, m => m.Contains("重新开始计时"));
+        }
+    }
+
+    [Fact(DisplayName = "重启恢复_光栅仍被挡时重新报警")]
+    public void RestoreRecord_GrillStillBlocked_ReraisesAlarm()
+    {
+        // 恢复路径复核：重启恢复计时 + 人手仍在架内 → 重新报警
+        var bus = new ScriptedPointBus();
+        var policy = new CuringPolicy { Name = "T", GlobalMinutes = 60 };
+        var logs = new List<string>();
+        // 常闭口径（V0.0.99 用户现场实测为缺省）：OFF=被挡 ——本例不注入
+        // 极性 provider，走状态机缺省，故用电平 false 表示"人手还在架内"。
+        bus.SetSnapshotSilently(Tray(1, 1), true);   // 重启时托盘还在架
+        bus.SetSnapshotSilently(GrillL(1, 1), false); // 重启时人手还在架内
+        var restore = new Dictionary<(int, int), SlotRuntimeState>
+        {
+            [(1, 1)] = new SlotRuntimeState(1, 1, SlotPhase.Curing,
+                _now.AddMinutes(-10), 60, null),
+        };
+        var machine = new SlotCuringMachine(bus, () => policy, clock: () => _now, log: logs.Add,
+            restoreProvider: () => restore);
+        using (machine)
+        {
+            machine.AlignFromSnapshot();
+
+            Assert.Equal(SlotPhase.Curing, machine.GetStatus(1, 1)!.Phase);
+            Assert.True(Wrote(bus.Writes, Lamp(IoPointRole.LampRed, 1, 1), true));
+            Assert.Contains(logs, m => m.Contains("报警"));
+        }
+    }
+
 
     /// <summary>可变策略源（热切换测试用的小盒子）。</summary>
     private sealed class Boxed<T>

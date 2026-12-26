@@ -280,9 +280,6 @@
                                       ItemsSource="{Binding TimeUnitOptions, FallbackValue={x:Null}}"
                                       SelectedIndex="{Binding TimeUnitIndex, FallbackValue=0}"
                                       ToolTip="仅换显示单位，计时精度恒为分钟"/>
-                            <CheckBox IsChecked="{Binding EditPersistMinutes, FallbackValue=False}"
-                                      Content="断电续算" Margin="18,0,0,0"
-                                      ToolTip="开=断电时间计入固化时长；关（缺省）=重启后重新计时"/>
                         </WrapPanel>
                     </Border>
                     <!-- 底部按钮：预置→套用目标+套用所选模板；自定义→激活/仅保存（两组按选中项互斥显示） -->

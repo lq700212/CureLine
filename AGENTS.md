@@ -157,7 +157,8 @@
   到位后改配置即可，代码零改动（`MesConfig.DataSegmentOffsets`/
   `AppConfig.ScanIntervalMs`）。
 - **P3 固化程控（进行中，P3.1 完成 + P3.2 完成）**：**P3.1=仓位状态机 +
-  工艺策略**（`Core/Curing/` 三件套 + `CuringStateStore` 断电续算开关；工艺
+  工艺策略**（`Core/Curing/` 三件套；断电续算 V0.0.129 起恒生效、恢复真源在
+  SQLite `slot_live_state`（见下"库位在架实时态"）；工艺
   策略窗 + 主窗接线）。**P3.2 前半=权限 + 登录 + 工单信息页（已完成，
   V0.0.49 重做三级角色）**：
   `Security/OperatorStore`（operators 表三级 `OperatorRole` operator/admin/
@@ -187,7 +188,8 @@
   （曾把 DTU 死配置里的旧上位机地址当枪侧 IP，连接恒超时）这一类坑封口）**：
   现场先扫库位码（A01~J12）再逐个扫产品二维码、扫完再扫一次库位码结束上料
   （`SlotBindingSession` 三段式会话 + `SlotBindingStore` 落盘
-  `config/slotbindings.json`；V0.0.98 起一库位多产品 + 追溯库入 SQLite）；托盘离开清绑定、
+  **SQLite `slot_live_state`**（V0.0.129 起绑定真源入库，随库位在架实时态一并落库/恢复）；
+  V0.0.98 起一库位多产品 + 追溯库入 SQLite）；托盘离开清绑定、
   下次入库重扫；未绑定只在统计条/卡片红字报警**不拦截固化流程**；扫码枪=
   **SH-5000-GHD（自动连续读码），现役接入 = 枪串口接 Eport E10 型 DTU
   （串口转以太网，TCP-SERVER 8899 落 NVRAM），上位机复用 kaleidoscope
@@ -240,7 +242,11 @@
    （解绑两类 + 待放回解除）新增 18 例，全量基线按实测 708 记；V0.0.126 自绘确认框
    VM（ConfirmDialogTests 4 例）+ 追溯库惰性建表 1 例，净增 5 至 713，全量基线按实测 713 记；
    V0.0.127 子模块升 V2.11.7 混淆加固适配 + 光栅报警延时（Core 状态机 5 例 +
-   策略窗 VM 2 例），净增 7 至 720，全量基线按实测 720 记）；
+   策略窗 VM 2 例），净增 7 至 720，全量基线按实测 720 记；V0.0.128 授权加固
+   三项补强（LicenseTests 增票据链 3 例），全量基线按实测 723 记；V0.0.129 断电
+   续算入库 + 绑定真源迁 SQLite（`SlotLiveStateStoreTests` 6 例 +
+   `SlotLiveStateCoordinatorTests` 5 例 + 状态机恢复用例重写 1 例，净增 7 至 730），
+   全量基线按实测 730 记）；
    禁止交付编译不过/测试不过的代码。
 7. **机密红线**：`hsl.dat`（HSL 授权）只放 exe 同目录，已 ignore，
    **不得入库、不得外泄、不得写进任何文档**；源码禁止出现授权码明文。
@@ -372,7 +378,8 @@
 | **Core 共享（固化工艺家族，P3.1 新增）** | |
 | `src/CureLine.Core/Curing/CuringPolicy.cs` | 工艺策略模型：时长三级覆盖（仓位>层>全局，`ResolveMinutes` 唯一出口）+ 光栅门控 + `CuringPolicyValidator`（时长/层号/仓位键/重名）；缺省全局时长真源 `DefaultGlobalMinutes=1440`（24 小时，属性缺省/缺省「自定义」/状态机缺失兜底共用） |
 | `src/CureLine.Core/Curing/CuringPolicyStore.cs` | `config/curingpolicy.json` 存取（策略库+激活名）+ `BuildDefaultBook` 缺省库自愈 |
-| `src/CureLine.Core/Curing/CuringStateStore.cs` | `config/curingstate.json` 计时状态持久化（`PersistMinutes` 开关的落盘件；运行时数据非配置，删了即回退重计） |
+| `src/CureLine.Core/Curing/SlotRuntimeState.cs` | 库位运行态快照（状态机 ↔ 宿主的数据契约：相位/开计时时刻/锁定时长/终止时刻；可持久化最小集） |
+| `src/CureLine.Core/Data/SlotLiveStateStore.cs` | **库位在架实时态**（表 `slot_live_state`，一行一库位：绑定组+计时组）——断电续算与绑定恢复的**唯一真源**；老库首次启动自动从 `slot_product_trace` 未结束行迁移 |
 | `src/CureLine.Core/Curing/WorkOrderStore.cs` | 工单信息 `config/workorder.json`（R/L 双工位+EMP/BC/PT×2，字段名对齐 MES 16 字段）+ 自愈空工单 |
 | `src/CureLine.Core/Security/OperatorStore.cs` | 程序①三级操作员账号（V0.0.49 重做：`OperatorRole` Operator/Admin/Dev + 预置三账号 `SeedUser` 播种 + PBKDF2 复用；增删/改密全带 **actor 兜底**，VM 置灰之外的第二道防线）；**防锁死红线**：dev 账号永不可删、密码仅本人可改、Dev 角色不开放创建（预置唯一） |
 | `src/CureLine.Core/Curing/SlotCuringMachine.cs` | **仓位状态机**：托盘到位→（门控）→黄灯计时→绿灯放行→离开灭灯；边沿后台直转+1s 心跳 Pump；灯写去重补写/断连恢复对齐/策略热切换三自愈；过账挂点三事件（TrayArrived/CuringStarted/TrayLeft，只发真实边沿）；机台总监塔灯聚合 `RefreshMachineBeacon`（V0.0.65 接入，V0.0.67 口径红>绿>黄"待料=黄"）+ `SlotStatus.AlarmGrill` 报警标志供卡牌显报（V0.0.67）；**V0.0.125 `IsSlotCuringRunActive(rack,level)`**（Phase ∈ Curing/Done/Terminated=已开计时且托盘未离开）——放回件"原库位禁回"判据，与 `IsSlotOccupied`（含 WaitingGate，服务在制加料/整盘清空禁止）刻意分开 |
@@ -386,7 +393,7 @@
 | `src/CureStation/DialogService.cs` | 生产 `IDialogService` + `CuringMesPosterHolder`（工单窗上传动作的静态桥接点，收在程序①内）；**V0.0.126** `Confirm`/`ShowMessage` 不再走原生 MessageBox，统一转自绘 `ConfirmWindow`（Owner 取当前活动窗，嵌套模态确认框不被父窗盖；后台线程调用封送 UI） |
 | `src/CureStation/ConfirmWindow.*` + `ViewModels/ConfirmDialogViewModel.cs` | **通用确认/提示弹窗（V0.0.126）**：`ChromeDialogWindow` 骨架 + 主题键，确认模式（取消/确定，主按钮 IsDefault 回车确认、Esc/✕取消）与纯提示模式（单【知道了】，`IsConfirmOnly` 隐藏取消钮）；`Result` 供 `DialogService.Confirm` 返回；`ConfirmDialogTests` 4 例锁 VM 行为 |
 | **Core 共享（扫码绑定家族，P3.3 新增）** | |
-| `src/CureLine.Core/Curing/SlotBinding.cs` | 库位绑定记录 + 绑定簿（`SlotBindingBook`）+ `SlotBindingStore` 存取 `config/slotbindings.json`（缺/坏文件回 null 自愈；脏记录剔除；全量重写） |
+| `src/CureLine.Core/Curing/SlotBinding.cs` | 库位绑定记录 + 绑定簿（`SlotBindingBook`）——**纯数据模型**（V0.0.129 起绑定真源在 SQLite `slot_live_state`，无 JSON 落盘件） |
 | `src/CureLine.Core/Curing/SlotBindingSession.cs` | **三段式扫码会话（V0.0.98；V0.0.99 去超时+防呆+放回三道闸）**：扫库位码=开始该库位上料（清上一轮产品绑定）→ 逐个扫产品码（**追加**进该库位产品清单，一库位多产品）→ **再扫一次同库位码=上料结束**（`LoadConfirmed`）；**无超时**（V0.0.99 用户拍板：上料结束只认二次扫库位码）；未结束就扫新库位码 → `LocationFlowNotFinished` 拦截（弹窗提示先结束上一个）；`IsLoadUnconfirmed` 是"上料未完成确认"唯一查询口（状态机报警抑制据此，含**完全没扫码**的库位）；放回件三道闸（`ReturnToOriginBlocked` 原库位本轮未结束才禁回 / `SlotOccupiedBlocked` 禁往在制库位加新产品 / `CureBasisConflict` 禁混装）+ `resumeDecider` 弹窗问固化口径（续接/全新/取消）；`Remove` 取件作废；**V0.0.125**：原库位禁回收窄（构造新增 `originSlotBusyProvider`=状态机 `IsSlotCuringRunActive`：仅 Curing/Done/Terminated 拦；原库位空闲/新一轮 WaitingGate 放行并弹口径窗，`SlotReloadPrompt.IsOriginLocation` 文案改口；绑定成功 `AddBound` 清待放回台账，修"终身禁回→AddBound 永远到不了"死锁）；**人工解绑**：`RemoveProduct(rack,level,sn)`（逐件移除误扫件，**在制也允许**；清 `ResumePriorMinutes` 键、重算 `CureBasis`、移空删记录）与 `ClearSlot(rack,level)`（**在制禁止整盘清空** → `SlotUnbindResult.BlockedOccupied`，用 `slotOccupiedProvider` 兜底；空闲才清）与 `IsSlotOccupiedByMachine` 查询；均 `Persist`+`Changed`+解绑日志；全部 UI 线程调用（`_map` 访问有锁——状态机后台线程读抑制闸），`Changed` 驱动主窗刷新 |
 | `src/CureLine.Core/Curing/SlotTakeOutInfo.cs` | 中途取出履历（SN + 取出库位架层 + **累计**已固化分钟 + 时刻）；"放回原库位拦截（V0.0.125 仅同一盘未结束）"与"续接口径确认"的判据来源 |
 | `src/CureLine.Core/Curing/SlotReloadPrompt.cs` | 放回再加工产品时的"固化时长口径"确认（`SlotReloadChoice` 枚举 + Prompt 组装：产品/目标库位架层/原库位/前段分钟/计划分钟 + **V0.0.125 `IsOriginLocation`**〔目标库位==原库位，文案改口"仍放回原库位"〕）；宿主弹窗问操作员，Core 不碰 UI；`SlotReloadViewModel` 两套文案、`SlotReloadWindow`/`SlotReloadChoice` |
@@ -938,7 +945,7 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   ApplyDraftToSelected+落盘（改名撞车不污染原对象，对齐 AgingTestSystem
   大扫荡教训）；⑦ 可视化画布（**V0.0.43 起是主编辑区，"点格子直接改"；
   V0.0.44 起策略编辑面板与每仓位覆盖行表整体删除**——职能全被画布+浮层
-  替代，四项参数（名/全局/门控/断电续算）收一行参数条、每层覆盖折叠进
+  替代，三项参数（名/全局/门控；断电续算 V0.0.129 起恒生效已无开关）收一行参数条、每层覆盖折叠进
   左列，`AddSlotRow/RemoveSlotRow/SelectedSlotRow` 链已删勿加回，
   `SlotRows` 集合保留=画布写值的数据模型；**清除覆盖=ClearSelectionOverride
   （删行恢复跟随层/全局，设了能删闭环）**；**格子定尺寸 64×58 +
@@ -1017,7 +1024,7 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   R/L 选择易误会要配双工位）——隐藏但 `EditSide` 照常 Sync/Flush，ini
   `[CuringMes] Side` 缺省 R 原样往返、`SideOfRack` 语义不变，勿把该属性
   当死代码删。
-- **扫码绑定语义（P3.3 起生效，全在 `SlotBindingSession`/`SlotBindingStore`/
+- **扫码绑定语义（P3.3 起生效，全在 `SlotBindingSession`/`SlotLiveStateStore`/
   `ScannerBarcodeService` 一处）**：① **扫码枪双模式（V0.0.78 起 TCP 现役）**——
   现场枪为 SH-5000-GHD（自动连续读码）：**TCP 方式**=枪串口接 Eport E10 型
   DTU（串口转以太网，DTU socket 已配 TCP-SERVER/8899/Rout=uart 落 NVRAM；
@@ -1102,7 +1109,7 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
    `Task.Run` + `UiInvoke`〔铁律 2〕）；**解绑只清运行期绑定/台账，不动状态机相位/
    计时/计划、不删追溯历史行**，每次操作落日志（session log 与 `LocalLogService`）；
    窗口内操作经 `Changed` 即时刷主窗卡片/胶囊（`OpenSlotBinding` 关窗后再兜底刷一次）；
-   不要提供"直接改 `slotbindings.json` / 删追溯行"的旁路；
+   不要提供"直接改 `slot_live_state` / 删追溯行"的旁路；
    ⑥ 线程：`ScannerBarcodeService.Start/Dispose`
   必须后台调（Dispose 最坏等心跳线程 3 秒），两个事件在子模块后台线程触发、
   订阅方必须封送；⑦ 配置两桶按方式生效（V0.0.78）：Tcp 方式=`TcpIp` 非空即
@@ -1122,7 +1129,7 @@ AppConfig 静态值的测试类必须挂 TestScope（MesLayerTests 曾因无隔�
   日志无提示"排障无头**；**非当前方式**的桶不拦校验、原样落盘（切回方式
   时保留各自上次配置，数值坏也有 Norm* 兜底），程序其余功能零影响；
   ⑧ 绑定簿是**生产追溯数据**（重启保留，现场可打开核对），不是配置——
-  `SlotBindingStore.Reset()` 删文件只回到"全部未绑定"，不影响程控；
+  `slot_live_state` 的绑定组只回到"全部未绑定"，不影响程控；
   ⑨ **配置窗（V0.0.77 建，V0.0.78 双模式化，V0.0.79 缺省=现场预置；V0.0.93
   单列简化）**：「设置→
   扫码枪配置」仅 dev 可见可进（门禁双保险见权限门禁语义⑤）；`ScannerConfigWindow`

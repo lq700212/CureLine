@@ -33,7 +33,7 @@
         <!-- 顶：口径提示 + 页签 -->
         <StackPanel Grid.Row="0">
             <Border Style="{StaticResource FreshHintBorder}" Padding="8,4" Margin="0,0,0,8"
-                    ToolTip="解绑只清运行期扫码绑定（config/slotbindings.json）或待放回台账（追溯库标记）；状态机相位/计时/计划不变，slot_product_trace 历史行不删仍可在追溯报表查到。">
+                    ToolTip="解绑只清运行期扫码绑定（数据库 slot_live_state）或待放回台账（追溯库标记）；状态机相位/计时/计划不变，slot_product_trace 历史行不删仍可在追溯报表查到。">
                 <TextBlock Text="解绑只解除扫码绑定，不改固化计时与计划；历史追溯记录保留。在制库位只能逐件移除误扫产品，不能整盘清空。"
                            TextWrapping="Wrap" Foreground="{DynamicResource Brush.Fresh.FgStrong}"/>
             </Border>

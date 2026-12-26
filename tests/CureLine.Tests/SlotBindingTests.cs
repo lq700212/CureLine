@@ -1,6 +1,7 @@
 // =========================================================================
 // SlotBindingTests：扫码绑定工序（P3.3；V0.0.99 三道拦截 + 防呆 + 去超时）
-//   ① SlotBindingStore：绑定簿 JSON 存取 / 缺文件 / 坏文件自愈；
+//   ① SlotBindingSession 的落库边沿（SlotChanged，V0.0.129 起真源在 SQLite
+//      slot_live_state；原 JSON 存取用例已迁 SlotLiveStateStoreTests）；
 //   ② SlotBindingSession：三段式扫码状态机（扫库位 → 扫产品（多个）→ 再扫
 //      库位=上料结束），覆盖清零 / 防呆拦截 / 在制库位拦截 / 放回件三道闸
 //      （禁放回原库位、禁混装、续接口径确认）/ 取件清除；
@@ -33,16 +34,17 @@ public class SlotBindingTests
             Action<string>? log = null)
     {
         var now = new DateTimeOffset(2026, 11, 7, 8, 0, 0, TimeSpan.FromHours(8));
+        // 【V0.0.129】落盘改为 SlotChanged 边沿（宿主写 SQLite）——测试订阅事件，
+        // 每次边沿记一份当前绑定簿快照（沿用老断言口径：saved[^1].Bindings）。
         var saved = new List<SlotBindingBook>();
         var session = new SlotBindingSession(
-            new SlotBindingBook(),
             clock: () => now,
-            persist: book => saved.Add(book),
             log: log,
             takeOutLookup: takeOutLookup,
             resumeDecider: resumeDecider,
             slotOccupiedProvider: slotOccupiedProvider,
             originSlotBusyProvider: originSlotBusyProvider);
+        session.SlotChanged += (rack, level) => saved.Add(session.Snapshot());
         // 返回"改写当前时间"的委托（闭包捕获同一个 now 变量）。
         return (session, saved, value => now = value);
     }
@@ -581,95 +583,9 @@ public class SlotBindingTests
     }
 
     // ---------------- 绑定簿存取 ----------------
-
-    [Fact(DisplayName = "绑定簿_存取往返")]
-    public void Store_SaveLoad_RoundTrip()
-    {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        var book = new SlotBindingBook();
-        book.Bindings.Add(new SlotBindingRecord
-        {
-            Rack = 1, Level = 1,
-            ProductCodes = new List<string> { "SN-001", "SN-002" },
-            BoundAt = new DateTimeOffset(2026, 11, 7, 9, 30, 0, TimeSpan.FromHours(8)),
-            UpdatedAt = new DateTimeOffset(2026, 11, 7, 9, 30, 0, TimeSpan.FromHours(8)),
-            LoadConfirmed = true,
-            LoadConfirmedAt = new DateTimeOffset(2026, 11, 7, 9, 31, 0, TimeSpan.FromHours(8)),
-        });
-        book.Bindings.Add(new SlotBindingRecord
-        {
-            Rack = 10, Level = 3,
-            ProductCodes = new List<string> { "SN-003" },
-            BoundAt = DateTimeOffset.Now,
-            UpdatedAt = DateTimeOffset.Now,
-        });
-        SlotBindingStore.Save(book);
-
-        var loaded = SlotBindingStore.Load()!;
-        Assert.Equal(2, loaded.Bindings.Count);
-        Assert.Equal(new[] { "SN-001", "SN-002" }, loaded.Bindings[0].ProductCodes.ToArray());
-        Assert.True(loaded.Bindings[0].LoadConfirmed);
-        Assert.Equal("J12", loaded.Bindings[1].LocationCode);
-        Assert.Equal(2, loaded.Bindings[0].ProductCount);
-    }
-
-    [Fact(DisplayName = "绑定簿_旧格式单值产品码一次性迁进清单")]
-    public void Store_LegacySingleProductCode_MigratesToList()
-    {
-        // V0.0.97 之前盘上是一条记录一个 productCode；读取时迁进 ProductCodes
-        // 清单（一次性搬家，此后盘上即新格式）。
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        File.WriteAllText(SlotBindingStore.DefaultPath,
-            """
-            {"Bindings":[
-              {"Rack":1,"Level":1,"productCode":"LEGACY-SN-1","BoundAt":"2026-11-07T08:00:00+08:00"}
-            ]}
-            """);
-        var loaded = SlotBindingStore.Load()!;
-        Assert.Single(loaded.Bindings);
-        Assert.Equal(new[] { "LEGACY-SN-1" }, loaded.Bindings[0].ProductCodes.ToArray());
-        Assert.Null(loaded.Bindings[0].LegacyProductCode);
-    }
-
-    [Fact(DisplayName = "绑定簿_缺文件回null并带原因")]
-    public void Store_Missing_ReturnsNullWithReason()
-    {
-        using var scope = new TestScope();
-        var reasons = new List<string>();
-        Assert.Null(SlotBindingStore.Load(reasons));
-        Assert.NotEmpty(reasons);
-    }
-
-    [Fact(DisplayName = "绑定簿_坏JSON回null并带原因")]
-    public void Store_Corrupted_ReturnsNullWithReason()
-    {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        File.WriteAllText(SlotBindingStore.DefaultPath, "{ 坏 JSON");
-        var reasons = new List<string>();
-        Assert.Null(SlotBindingStore.Load(reasons));
-        Assert.Contains(reasons, r => r.Contains("损坏"));
-    }
-
-    [Fact(DisplayName = "绑定簿_脏记录读入时剔除")]
-    public void Store_DirtyRecords_AreDropped()
-    {
-        using var scope = new TestScope();
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        File.WriteAllText(SlotBindingStore.DefaultPath,
-            """
-            {"Bindings":[
-              {"Rack":1,"Level":1,"ProductCodes":["OK-1"],"BoundAt":"2026-11-07T08:00:00+08:00"},
-              {"Rack":0,"Level":1,"ProductCodes":["BAD-RACK"],"BoundAt":"2026-11-07T08:00:00+08:00"},
-              {"Rack":1,"Level":0,"ProductCodes":["BAD-LEVEL"],"BoundAt":"2026-11-07T08:00:00+08:00"}
-            ]}
-            """);
-        var loaded = SlotBindingStore.Load()!;
-        Assert.Single(loaded.Bindings);
-        Assert.Equal("OK-1", loaded.Bindings[0].ProductCodes.Single());
-    }
+    // 【V0.0.129】绑定簿 JSON 存取（SlotBindingStore）已删除——绑定真源迁到
+    // SQLite slot_live_state（库位维度实时态）；存取/老库迁移用例移至
+    // SlotLiveStateStoreTests。
 
     // ---------------- 扫码枪配置 ----------------
 

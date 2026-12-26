@@ -773,6 +773,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private readonly SlotProductTraceStore _trace = new(new SqliteHelper(AppPaths.DatabaseFile));
 
+    // ---------- 库位在架实时态（V0.0.129：唯一真源 = SQLite slot_live_state） ----------
+    // 一行一库位：绑定组（扫码会话）+ 计时组（状态机）合成一行。
+    // 启动时从库里读回恢复主界面（绑定 + 固化时间）；运行期任一侧变化即重写该行。
+    // 协调器只碰 Core 的会话/状态机/Store 三个接口，不碰 UI（独立可测）。
+    private readonly SlotLiveStateStore _liveStore = new(new SqliteHelper(AppPaths.DatabaseFile));
+    private SlotLiveStateCoordinator? _live;
+
     /// <summary>
     /// 扫码枪"关旧→开新"的生命周期锁（配置窗保存热重启用）：串口是独占资源、
     /// TCP 也可能与旧会话同目标竞争，旧服务 Dispose 未完成就开新口会打开失败/
@@ -1056,9 +1063,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var config = LoadOrDefault();
         _config = config;   // 记住当前点表（重连按钮复用，勿传 null）
         BuildSlots(config);
-        // 扫码枪 + 库位绑定（P3.3）：读绑定簿 → 建会话 → 后台启动扫码枪（串口/TCP 按配置）。
+        // 扫码枪 + 库位绑定（P3.3）：建会话 → 后台启动扫码枪（串口/TCP 按配置）。
         // 放在总线启动前——首拍刷新就能把已存绑定的产品码挂到卡片上。
         InitScanner();
+        // 【V0.0.129】库位在架实时态协调器：绑定组（扫码会话）+ 计时组（状态机）
+        // 合成一行写 SQLite slot_live_state；启动时从库里读回恢复主界面。
+        // 建在这里（_bindings 已就绪）；runtimeOf 闭包读 _machine 字段——
+        // 状态机在 StartBus 里才建，闭包延迟取用（启动时可能还没建 → null）。
+        _live = new SlotLiveStateCoordinator(
+            _liveStore,
+            _bindings,
+            (rack, level) => _machine?.GetRuntimeState(rack, level),
+            log: m => LocalLogService.Write(m));
         // 追溯库建表 + 建视图 + 待放回台账装载（V0.0.126 启动提速）：原先 EnsureSchema
         // 同步跑在 UI 线程（SQLite 打开 + DDL 冷启动可上百 ms，且本身属 UI 线程 DB IO）；
         // 现整段下沉后台（SlotProductTraceStore 各 DB 方法入口自带 EnsurePrepared 兜底，
@@ -1071,6 +1087,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 int n = _trace.LoadTakeOutIndex();
                 if (n > 0)
                     LocalLogService.Write($"待放回产品台账：装载 {n} 件（中途取出过、尚未重新上料）");
+                // 【V0.0.129】在架态恢复（同一后台任务：DB IO 绝不在 UI 线程）：
+                // 读 slot_live_state → 老库迁移（现场 V0.0.128 及更早的库从追溯流水
+                // 聚合）→ 灌绑定会话 + 灌状态机计时恢复源 → 回 UI 线程刷卡片。
+                // 用户现场反馈"关软件后 19 小时固化变 24 小时"由此根治。
+                _live?.RestoreOnStartup(
+                    // 迁移时的计划时长按当前激活策略解析（老库 planned_minutes 也是 0）。
+                    (rack, level) => GetActivePolicy()?.ResolveMinutes(rack, level)
+                        ?? CuringPolicy.DefaultGlobalMinutes,
+                    book => ApplyRestoredLiveState(book));
             }
             catch (Exception ex)
             {
@@ -1083,6 +1108,39 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         SimulateText = IsSimulate ? "演示：开" : "演示：关";
         StartBus(config);
         _refreshTimer.Start();
+    }
+
+    /// <summary>
+    /// 应用"启动恢复"的结果（后台线程调用）：灌绑定会话 + 重试快照对齐。
+    ///
+    /// 【V0.0.129】两个动作的顺序与线程都有讲究：
+    ///   ① 灌绑定会话必须在 **UI 线程**（会话的 Changed 事件会刷卡片/胶囊，
+    ///      触碰 VM 属性）——用 Dispatcher.Invoke（同步）等它落地；
+    ///   ② 快照对齐（状态机 AlignFromSnapshot → 写灯 = 网络 IO）必须在
+    ///      **后台线程**（铁律 2：UI 线程禁做网络 IO）。
+    ///   ③ 顺序不能反：总线连接可能早于数据库读取完成——首次 AlignFromSnapshot
+    ///      会因"恢复数据未就绪"整体延后，此刻库里已有固化起点，必须在此
+    ///      重试一次对齐，否则会走"重新计时"把已固化时长清零
+    ///      （用户现场反馈的 19 小时变 24 小时）。
+    /// </summary>
+    private void ApplyRestoredLiveState(SlotBindingBook book)
+    {
+        // ① 绑定灌入（UI 线程，同步等待落地）。
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher != null && !dispatcher.CheckAccess())
+            dispatcher.Invoke(() => _bindings.RestoreFrom(book));
+        else
+            _bindings.RestoreFrom(book);
+
+        // ② 刷新界面（UI 线程）。
+        UiInvoke(() =>
+        {
+            RefreshSlots();
+            RefreshScanState();
+        });
+
+        // ③ 重试快照对齐（后台线程：写灯是网络 IO）。
+        Task.Run(() => _machine?.AlignFromSnapshot());
     }
 
     // ---------- 扫码枪 / 库位绑定（P3.3 扫码工序） ----------
@@ -1103,13 +1161,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ScannerOptions.EnsureDefaultsPersisted();
         _scannerOptions = ScannerOptions.Load();
 
-        var reasons = new List<string>();
-        var book = SlotBindingStore.Load(reasons);
-        foreach (var reason in reasons)
-            LocalLogService.Write(reason);
-
+        // 【V0.0.129】绑定真源迁到 SQLite（slot_live_state）——不再读
+        // config/slotbindings.json（现场更新软件整包替换程序目录时 json 会被
+        // 覆盖/丢失，绑定一丢主界面"已绑 N 件"全空、扫码白做）。
+        // 绑定由启动恢复任务从库里读回后灌入（RestoreOnStartup → RestoreFrom）。
         _bindings = new SlotBindingSession(
-            book,
             log: m => LocalLogService.Write(m),
             // 放回件台账（V0.0.99）：查追溯库的内存索引（纯内存查，UI 线程不碰 DB）；
             // 有履历 = 这件产品中途取出过 → 放回时要问固化时长口径。
@@ -1182,16 +1238,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             old.ConnectionChanged -= OnScannerConnectionChanged;
         }
 
-        var book = _bindings.Snapshot();
-        UnwireBindingEvents(_bindings);
-        _bindings = new SlotBindingSession(
-            book,
-            log: m => LocalLogService.Write(m),
-            takeOutLookup: sn => _trace.TryGetTakeOut(sn),
-            resumeDecider: AskReloadBasis,
-            slotOccupiedProvider: (rack, level) => _machine?.IsSlotOccupied(rack, level) == true,
-            originSlotBusyProvider: (rack, level) => _machine?.IsSlotCuringRunActive(rack, level) == true);
-        WireBindingEvents(_bindings);
+        // 【V0.0.129】绑定真源在数据库，扫码枪重配**不再重建绑定会话**
+        // （重建会让实时态协调器持有旧会话引用；且绑定本就该原样保留）。
+        // 只需把"待扫产品码"阶段复位成"待扫库位码"——会话 Cancel 干这件事。
+        _bindings.Cancel();
 
         var fresh = new ScannerBarcodeService(options);
         fresh.BarcodeScanned += OnBarcodeScanned;
@@ -1301,7 +1351,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     // ---------- 绑定会话事件接线（V0.0.97） ----------
 
     /// <summary>
-    /// 订阅绑定会话的三类事件（换会话时先退订旧的——会话有两条事件源，
+    /// 订阅绑定会话的四类事件（换会话时先退订旧的——会话有两条事件源，
     /// 漏退订会让旧会话继续往追溯库写脏数据）。
     /// </summary>
     private void WireBindingEvents(SlotBindingSession session)
@@ -1309,6 +1359,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         session.Changed += OnBindingsChanged;
         session.ProductBound += OnProductBound;
         session.LoadConfirmed += OnLoadConfirmed;
+        // 【V0.0.129】库位绑定变化 → 实时态行重写（宿主写 SQLite slot_live_state）。
+        session.SlotChanged += OnBindingSlotChanged;
     }
 
     /// <summary>退订绑定会话事件（换会话/Dispose 时调）。</summary>
@@ -1317,7 +1369,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         session.Changed -= OnBindingsChanged;
         session.ProductBound -= OnProductBound;
         session.LoadConfirmed -= OnLoadConfirmed;
+        session.SlotChanged -= OnBindingSlotChanged;
     }
+
+    /// <summary>
+    /// 某库位绑定内容变化（扫码绑定/上料确认/解绑/取件清空）→ 实时态行重写。
+    /// 事件在 UI 线程触发 → 协调器内部后台写库（铁律 2）。
+    /// </summary>
+    private void OnBindingSlotChanged(int rack, int level) => _live?.OnSlotChanged(rack, level);
 
     /// <summary>
     /// 扫到一件新产品 → 追溯库落一行（一个 SN 一行）。写库放后台线程
@@ -1647,6 +1706,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     // 基线取各续接件的最小值（宁多勿少：固化不足是质量事故）。
                     resumeBaselineProvider: (rack, level) =>
                         _bindings.GetResumeBaselineMinutes(rack, level),
+                    // 【V0.0.129】恢复源：宿主从 SQLite（slot_live_state）读回的
+                    // 在制库位计时态（纯内存缓存，状态机锁内调 provider ——
+                    // 绝不能在 provider 里做 DB IO）。有记录 → 断电期间流逝的
+                    // 时间自然计入固化时长（19 小时不会变 24 小时）；无记录 →
+                    // 按"重新计时"处理（老行为，宁可重计也不放行没固化够的货）。
+                    restoreProvider: () => _live?.RestoreSource,
                     // 【锁瘦身高档 V0.0.109】灯写与状态落盘全部移出状态机大锁——
                     // 补写浪潮（开窗/清账/断连恢复后几十盏 × RMW×300ms 超时）
                     // 在锁外逐盏真写，UI 500ms 拍抢锁（GetStatus×31）不再被挡
@@ -1678,6 +1743,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         catch (Exception ex) { LocalLogService.Write($"追溯库写入失败（{ex.Message}）"); }
                     });
                 };
+                // 【V0.0.129】计时态变化 → 实时态行重写（宿主写 SQLite slot_live_state）。
+                // 事件在状态机锁内触发 → 处理器只投递（协调器内部 Task.Run 写库），
+                // 不同步回读状态机（重入死锁——状态机红线）。
+                _machine.RuntimeChanged += (rack, level) => _live?.OnRuntimeChanged(rack, level);
                 _machine.TrayLeft += (rack, level, phase, sec) =>
                 {
                     _poster?.OnTrayLeft(rack, level, phase, sec);

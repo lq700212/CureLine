@@ -56,9 +56,8 @@ public class SlotBindingManageTests : IDisposable
         trace.EnsureSchema();
 
         var logs = new List<string>();
-        var session = new SlotBindingSession(new SlotBindingBook(),
+        var session = new SlotBindingSession(
             clock: () => _now,
-            persist: _ => { },
             log: logs.Add,
             takeOutLookup: takeOutLookup,
             resumeDecider: resumeDecider,

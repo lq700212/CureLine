@@ -192,21 +192,15 @@ public static class Program
         // 扫码演示种子（P3.3；V0.0.97 改为多产品 + 上料确认状态）：A01 预置
         // 一条产品绑定——主窗截图同屏展示"已绑 N 件"（A01）与"托盘在架未绑定
         // 红字"（A02/A03）两态；只写 seed 目录，不触碰现场 config。
-        SlotBindingStore.Save(new SlotBindingBook
-        {
-            Bindings =
+        // 【V0.0.129】绑定真源迁 SQLite slot_live_state（不再有 slotbindings.json）。
+        new SlotLiveStateStore(new SqliteHelper(AppPaths.DatabaseFile)).SaveSlot(
+            new SlotLiveState
             {
-                new SlotBindingRecord
-                {
-                    Rack = 1, Level = 1,
-                    ProductCodes = new List<string> { "SN-2026-000123", "SN-2026-000124" },
-                    BoundAt = DateTimeOffset.Now,
-                    UpdatedAt = DateTimeOffset.Now,
-                    LoadConfirmed = true,
-                    LoadConfirmedAt = DateTimeOffset.Now,
-                },
-            },
-        });
+                Rack = 1, Level = 1,
+                ProductCodes = "[\"SN-2026-000123\",\"SN-2026-000124\"]",
+                BoundAt = SlotLiveStateStore.FormatTime(DateTimeOffset.Now),
+                LoadConfirmedAt = SlotLiveStateStore.FormatTime(DateTimeOffset.Now),
+            });
         // 登录记忆（真实生产语义：登录窗按 SavedUser 预填 + 按账号跟出记住密码）
         RunModeSettings.SaveLogin(AppPaths.ConfigIni, true, "admin", "123456");
         try
@@ -507,8 +501,9 @@ public static class Program
                 }, DateTimeOffset.Now);
                 vm.Slots.FirstOrDefault(s => s.Rack == 1 && s.Level == 1)
                     ?.Refresh(snap, true, new SlotStatus(SlotPhase.Curing, 120, 47),
-                        boundProductCount: SlotBindingStore.Load()?.Bindings
-                            .FirstOrDefault(b => b.Rack == 1 && b.Level == 1)?.ProductCount ?? 0);
+                        boundProductCount: new SlotLiveStateStore(
+                            new SqliteHelper(AppPaths.DatabaseFile))
+                            .LoadSlot(1, 1)?.Codes.Count ?? 0);
                 // 统计条（⚡剩余最短/五态计数）同拍重算——刷新停在注入拍，不手动
                 // 重算的话顶栏还挂着注入前数值，与卡内 47 分对不上（演示帧自治愈态）。
                 typeof(CureMainVm).GetMethod("RefreshStats",

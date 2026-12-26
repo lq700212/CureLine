@@ -645,7 +645,6 @@ public class CureStationViewModelTests
 
         vm.EditGlobalMinutes = "90";
         vm.EditLevel2Min = "45";
-        vm.EditPersistMinutes = true;   // 断电续算勾选 → 落盘往返
         vm.SlotRows.Add(new CureStation.ViewModels.SlotMinuteRow
         {
             Rack = "3",
@@ -661,7 +660,6 @@ public class CureStationViewModelTests
         Assert.Equal(90, p.GlobalMinutes);
         Assert.Equal(45, p.LevelMinutes[2]);
         Assert.Equal(20, p.SlotMinutes["3-2"]);
-        Assert.True(p.PersistMinutes);
     }
 
     [Fact]

@@ -543,9 +543,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         ? "两侧光栅让空才开计时（人手在架内不计时）"
         : "托盘到位即开计时（不检测光栅）";
 
-    private bool _editPersistMinutes;
-    public bool EditPersistMinutes { get => _editPersistMinutes; set => Set(ref _editPersistMinutes, value); }
-
     private string _editLevel1Min = "";
     public string EditLevel1Min
     {
@@ -896,7 +893,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         EditName = p.Name;
         EditGlobalMinutes = FormatMinutes(p.GlobalMinutes);
         EditGrillGate = p.GrillGate;
-        EditPersistMinutes = p.PersistMinutes;
         // 光栅四项整套随策略回显（V0.0.96）：换选中策略即换整套光栅口径，
         // 不存在"某一项还是全局/上一策略"的分叉。
         _editGrillResetMode = p.GrillResetMode;
@@ -933,7 +929,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         EditName = "";
         EditGlobalMinutes = "";
         EditGrillGate = false;
-        EditPersistMinutes = false;
         SetGrillResetMode(GrillAlarmResetMode.Manual);
         SetGrillSignalInverted(true);   // 光栅极性缺省=常闭（现场实测口径）
         SetGrillAlarmEnabled(true);
@@ -956,7 +951,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
             Name = EditName.Trim(),
             IsPreset = src?.IsPreset ?? false,
             GrillGate = EditGrillGate,
-            PersistMinutes = EditPersistMinutes,
             // 光栅四项整套随草稿走（V0.0.96）：保存/激活/套用一条链落库。
             GrillAlarmEnabled = _editGrillAlarmEnabled,
             GrillPolarity = _editGrillSignalInverted
@@ -1028,7 +1022,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
         p.Name = draft.Name;
         p.GlobalMinutes = draft.GlobalMinutes;
         p.GrillGate = draft.GrillGate;
-        p.PersistMinutes = draft.PersistMinutes;
         p.GrillAlarmEnabled = draft.GrillAlarmEnabled;
         p.GrillPolarity = draft.GrillPolarity;
         p.GrillResetMode = draft.GrillResetMode;
@@ -1140,7 +1133,6 @@ public sealed class CuringPolicyViewModel : ViewModelBase
             // 覆盖目标策略既有参数（预置模板的参数整体替换，不残留旧覆盖行）
             existing.GlobalMinutes = draft.GlobalMinutes;
             existing.GrillGate = draft.GrillGate;
-            existing.PersistMinutes = draft.PersistMinutes;
             existing.GrillAlarmEnabled = draft.GrillAlarmEnabled;
             existing.GrillPolarity = draft.GrillPolarity;
             existing.GrillResetMode = draft.GrillResetMode;

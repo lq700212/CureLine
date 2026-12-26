@@ -12,7 +12,7 @@
 //      唯一能打断计时的仍是托盘离开（取件）。中途光栅"被挡"（人手伸入）
 //      只做安全报警：红灯点亮（黄绿灭），光栅让空即自动复位（红灯灭、黄灯
 //      复亮）。WaitingGate（本来就在等门控）与 Done（取件伸入是正常动作）
-//      不触发报警；报警态不落盘（curingstate.json 不加字段）——重启对齐/
+//      不触发报警；报警态不落盘（实时态表不加字段）——重启对齐/
 //      续算恢复按当前光栅快照重判（人手仍在架内则重新进报警态）。
 //      复位是双保险（V0.0.64）：让空边沿即时判快照复位（总线已保证边沿
 //      处理时快照含本次边沿值，见 IoBus 轮询契约）；边沿若错过（让空与
@@ -115,23 +115,11 @@
 //     true 让库记账；方法尾锁外 DrainLampWrites() 逐项真写，写失败/异常
 //     → Invalidate(key) 清账 → 下一拍 Pump 的 EnsureLamp 账本不匹配重新
 //     入队补写——与库"失败不记账下轮补写"完全同构，库零改动。
-//   ② 落盘：PersistState 拆两半——锁内 RequestPersist() 只置标志（微秒），
-//     方法尾锁外 FlushPersist() 短锁重建全量快照后写盘（latest-wins：
-//     flush 期间又有变化就下一轮 flush 再写，最终状态一致，断电续算
-//     语义不变；写盘次数从"每变化点一次"收敛为"每入口尾一次"，只减不增）。
-//   挂点=每个可能 EnsureLamp/RequestPersist 的公开方法 lock 块结束后
-//   FlushDeferredIo()（灯 drain + 落盘 flush 一起收口，Interlocked 防重入：
-//   两线程同时收口时后到者跳过，前者的 batch 循环会把后来入队的项一起
-//   处理完）。同线程串行真写——补写浪潮时长不变，只是不再挡 UI 抢锁。
-//
-// 自愈：
-//   ① 灯写"期望 vs 已写"比对（库 DedupEffectSink 期望值簿，V0.0.106 原语化
-//      接入——机制本体下沉 Kaleidoscope.Flowing，见下"库原语接入注记"），
-//      写失败不记账 → 下轮 Pump 自动补写；稳态下零网络写（去重）。写失败
-//      本身不记日志——总线 Error 事件已报通讯问题，这里静默重试防刷屏（铁律 4）。
-//   ② 断连恢复后宿主调 AlignFromSnapshot：托盘在架且空闲的仓位重新开
-//      计时。计时状态不持久化（断电前计了多久无从知道，属报价加价点
-//      登记项不脑补）——宁可重计也不放行没固化够的货。
+//   ② 落盘：V0.0.129 起**状态机不再自己落盘**——计时态由宿主从
+//     SQLite（slot_live_state）读回注入恢复（restoreProvider），状态变化
+//     则由 RuntimeChanged 事件通知宿主写库（锁内置标志、锁外抛边沿）。
+//     写与读走同一张表 = 不可能分叉；Core 也不再碰存储介质。
+
 //   ③ 策略热切换：每次托盘到位现取激活策略（新到位的仓位立即按新时长）；
 //      在制仓位两个口径：a) 默认沿走"开计时那一刻锁定的时长"（兜底安全）；
 //      b) 宿主收口调 ApplyPolicyHotChange（策略窗保存后）做单向上调热更——
@@ -277,6 +265,16 @@ public sealed class SlotCuringMachine : IDisposable
     /// 【带参查询，留宿主】同 _loadPendingProvider（库原语接入注记①）。
     /// </summary>
     private readonly Func<int, int, int>? _resumeBaselineProvider;
+    /// <summary>
+    /// 恢复源（V0.0.129，宿主注入）：返回"断电/重启前各库位的固化运行态"，
+    /// 键=（架,层），值=运行态快照。宿主从 SQLite（slot_live_state）读回
+    /// 后提供——**恢复真源在数据库，本类不读任何存储介质**。
+    /// null=无恢复源（首次启动/库里无该库位行）→ 按“重新计时”处理。
+    /// provider 在 AlignFromSnapshot 内调（锁内）——宿主实现须**纯内存读**
+    /// （不得在 provider 里做 DB IO：会卡住状态机大锁）。宿主在启动时
+    /// 后台读完库、把结果缓存进内存，provider 只取缓存。
+    /// </summary>
+    private readonly Func<IReadOnlyDictionary<(int, int), SlotRuntimeState>?>? _restoreProvider;
     private readonly Dictionary<(int Rack, int Level), SlotRuntime> _slots = new();
     /// <summary>
     /// 灯写执行器（库原语 DedupEffectSink，V0.0.106 换库）：期望值簿（同值
@@ -306,6 +304,13 @@ public sealed class SlotCuringMachine : IDisposable
     /// ——A2：锁内不再直接 File.WriteAllText。int+Interlocked（bool 过不了
     /// Interlocked 泛型约束）：置位/取走都是原子且带全屏障，跨线程可见无虞。</summary>
     private int _persistPending;
+
+    /// <summary>
+    /// 待落盘的库位（架、层）——RuntimeChanged 边沿带出给宿主，宿主按此
+    /// 回读该库位当前状态合成一行写 SQLite（不传全量快照：全量要宿主再
+    /// 实现一遍遍历 = 两套口径）。latest-wins：同一库位连续变化只保最新。
+    /// </summary>
+    private KeyValuePair<int, int> _persistDirtyKey;
     /// <summary>落盘 flush 防重入标志（0/1），与 drain 各自独立。</summary>
     private int _flushingPersist;
 
@@ -398,7 +403,13 @@ public sealed class SlotCuringMachine : IDisposable
         /// （Core 独立/测试缺省，老行为零改动）。程序①现场由激活策略的
         /// GrillAlarmDelaySeconds 决定（缺省 1.0 秒）。
         /// </summary>
-        Func<double>? grillAlarmDelayProvider = null)
+        Func<double>? grillAlarmDelayProvider = null,
+        /// <summary>
+        /// 恢复源（V0.0.129，宿主注入）：返回"断电/重启前各库位的固化运行态"。
+        /// null（缺省）=无恢复源 → 重启后按“重新计时”处理（老行为）。
+        /// 详见字段 _restoreProvider 注释（provider 实现须纯内存读）。
+        /// </summary>
+        Func<IReadOnlyDictionary<(int, int), SlotRuntimeState>?>? restoreProvider = null)
     {
         _bus = bus;
         // 四个无参政策值收口库 PolicySource（构造签名不变——provider 仍按原
@@ -415,6 +426,7 @@ public sealed class SlotCuringMachine : IDisposable
         _grillAlarmDelay = new PolicySource<double>(grillAlarmDelayProvider, 0d);
         _loadPendingProvider = loadPendingProvider;
         _resumeBaselineProvider = resumeBaselineProvider;
+        _restoreProvider = restoreProvider;
         // 灯写执行器换库（V0.0.106）：apply 走 WriteLampThroughBus（异常记
         // 边沿日志返 false，保住"写灯异常"排障口径）；库失败日志口传 Debug
         // 流——正式日志保持静默（写失败=总线 Error 事件已报通讯层故障，
@@ -581,7 +593,7 @@ public sealed class SlotCuringMachine : IDisposable
                             _log(alarmWasOn
                                 ? $"架{slot.Rack}层{slot.Level} 固化到点放行（绿灯，共 {MinutesText(rt.TotalMinutes)}，报警随放行解除）"
                                 : $"架{slot.Rack}层{slot.Level} 固化到点放行（绿灯，共 {MinutesText(rt.TotalMinutes)}）");
-                            RequestPersist(); // 状态变化落盘（开关开时；锁内置标志，锁外 FlushPersist 写盘）
+                            RequestPersist(slot.Rack, slot.Level); // 状态变化 → 宿主写库（锁内置标志，锁外 FlushPersist 抛边沿）
                         }
                         else if (rt.AlarmGrill && !AlarmEnabled())
                         {
@@ -686,6 +698,7 @@ public sealed class SlotCuringMachine : IDisposable
         lock (_sync)
         {
             bool changed = false;
+            int changedRack = 0, changedLevel = 0;
             foreach (var (slot, rt) in _slots)
             {
                 if (rt.Phase != SlotPhase.Curing)
@@ -697,10 +710,12 @@ public sealed class SlotCuringMachine : IDisposable
                         $"{MinutesText(rt.TotalMinutes)} 延长为 {MinutesText(newMinutes)}（只延不缩）");
                     rt.TotalMinutes = newMinutes;
                     changed = true;
+                    changedRack = slot.Rack;
+                    changedLevel = slot.Level;
                 }
             }
             if (changed)
-                RequestPersist(); // 延长落盘（锁内置标志），断电恢复按新时长续算
+                RequestPersist(changedRack, changedLevel); // 延长 → 宿主写库（锁内置标志），断电恢复按新时长续算
         }
         // defer 档：延长后的落盘在锁外写盘（见类头"锁瘦身"）
         FlushDeferredIo();
@@ -708,10 +723,16 @@ public sealed class SlotCuringMachine : IDisposable
 
     /// <summary>
     /// 快照对齐（启动/断连恢复后宿主调）：托盘在架且空闲的仓位——
-    /// 激活策略开了 PersistMinutes 且有持久化记录 → 按记录续算（断电期间时间
-    /// 自然计入；已放行的直接恢复绿灯）；没记录/开关关 → 按"重新计时"处理
-    /// （宁可重计也不放行没固化够的货）。内部幂等：已在 Curing/Done 的仓位不动。
-    /// 门控开且光栅亮 → 进 WaitingGate（WaitingGate 不持久化——没开计时，重启重走门控）。
+    /// 宿主从数据库注入的恢复记录存在 → 按记录续算（断电期间时间自然计入；
+    /// 已放行的直接恢复绿灯）；没记录 → 按“重新计时”处理（宁可重计也不
+    /// 放行没固化够的货）。内部幂等：已在 Curing/Done 的仓位不动。
+    /// 门控开且光栅亮 → 进 WaitingGate（WaitingGate 不落库——没开计时，重启重走门控）。
+    ///
+    /// 【V0.0.129 恢复源改法】记录不再由本类自己读文件，而是宿主从
+    /// SQLite（slot_live_state）读回后**注入**——唯一真源在数据库，
+    /// 写（RuntimeChanged → 宿主写库）与读（宿主读库注入）走同一张表，
+    /// 天然不可能分叉。宿主未注入恢复记录（首次启动/库里无该库位行）
+    /// → 本类按“重新计时”处理，行为与老版一致。
     /// </summary>
     public void AlignFromSnapshot()
     {
@@ -725,21 +746,40 @@ public sealed class SlotCuringMachine : IDisposable
             // （RestoreFromRecord/Pump 各分支的 EnsureLamp 稳态去重随后恢复）。
             InvalidateLampBook();
 
-            // 持久化恢复准备：开关开才读记录（开关关=零文件 IO，行为与不持久化完全一致）。
-            // 记录合法性过滤：时长 ≤0 或 Curing 缺起点 → 视为脏数据丢弃走重计。
-            Dictionary<(int Rack, int Level), CuringSlotRecord>? saved = null;
-            if (_policy.Current is { PersistMinutes: true })
+            // 恢复记录：宿主从数据库读回后注入。
+            // 【V0.0.129 就绪闸】provider 存在但返回 null = **恢复数据尚未就绪**
+            // （宿主还在后台读库）——此时**本次对齐整体延后**（什么都不做），
+            // 等宿主读完库后会再调一次 AlignFromSnapshot。绝不能在此刻"重新
+            // 开始计时"——那会把断电前的固化时长清零（用户现场反馈的 19 小时
+            // 变 24 小时正是这个坑）。provider 为 null（压根没注入恢复能力）
+            // → 走老行为：重新计时（Core 独立使用/首次启动无库记录）。
+            Dictionary<(int Rack, int Level), SlotRuntimeState>? saved = null;
+            bool restorePending = false;
+            if (_restoreProvider != null)
             {
-                var reasons = new List<string>();
-                saved = CuringStateStore.Load(reasons)?.Slots
-                    .Where(r => r.Minutes > 0 && (
-                        r.Phase == nameof(SlotPhase.Done) ||
-                        r.Phase == nameof(SlotPhase.Terminated) ||
-                        (r.Phase == nameof(SlotPhase.Curing) && r.StartedAt != default)))
-                    .GroupBy(r => (r.Rack, r.Level))
-                    .ToDictionary(g => g.Key, g => g.First());
-                foreach (var r in reasons)
-                    _log(r);
+                var source = _restoreProvider();
+                if (source == null)
+                {
+                    restorePending = true;
+                    _log("恢复数据尚未就绪，本次快照对齐延后（等数据库读取完成）");
+                }
+                else
+                {
+                    // 记录合法性过滤：时长 ≤0 或 Curing 缺起点 → 视为脏数据丢弃走重计。
+                    saved = source
+                        .Where(r => r.Value.TotalMinutes > 0 && (
+                            r.Value.Phase == SlotPhase.Done ||
+                            r.Value.Phase == SlotPhase.Terminated ||
+                            (r.Value.Phase == SlotPhase.Curing && r.Value.StartedAt != null)))
+                        .GroupBy(r => r.Key)
+                        .ToDictionary(g => g.Key, g => g.First().Value);
+                }
+            }
+            if (restorePending)
+            {
+                // 延后本次对齐（不改动任何仓位状态）——宿主读完库后会重试。
+                FlushDeferredIo();
+                return;
             }
 
             foreach (var (key, state) in snap.States)
@@ -762,27 +802,30 @@ public sealed class SlotCuringMachine : IDisposable
         }
     }
 
-    /// <summary>按持久化记录恢复仓位（Curing 续算 / Done 恢复放行态），灯随状态重写。</summary>
-    private void RestoreFromRecord(SlotRuntime rt, int rack, int level, CuringSlotRecord rec)
+    /// <summary>
+    /// 按持久化记录恢复仓位（运行态续算 / Done 恢复放行态），灯随状态重写。
+    /// 恢复源由宿主从 SQLite 读回后传入（V0.0.129：唯一真源在数据库）。
+    /// </summary>
+    private void RestoreFromRecord(SlotRuntime rt, int rack, int level, SlotRuntimeState rec)
     {
-        if (rec.Phase == nameof(SlotPhase.Done))
+        if (rec.Phase == SlotPhase.Done)
         {
             rt.Phase = SlotPhase.Done;
             rt.StartedAt = rec.StartedAt;
-            rt.TotalMinutes = rec.Minutes;
+            rt.TotalMinutes = rec.TotalMinutes;
             EnsureLamp(rack, level, IoPointRole.LampRed, false); // 防断电前红灯寄存器残留
             EnsureLamp(rack, level, IoPointRole.LampYellow, false);
             EnsureLamp(rack, level, IoPointRole.LampGreen, true);
-            _log($"架{rack}层{level} 重启恢复：断电前已固化到点，保持放行（绿灯，共 {MinutesText(rec.Minutes)}）");
+            _log($"架{rack}层{level} 重启恢复：断电前已固化到点，保持放行（绿灯，共 {MinutesText(rec.TotalMinutes)}）");
             return;
         }
-        if (rec.Phase == nameof(SlotPhase.Terminated))
+        if (rec.Phase == SlotPhase.Terminated)
         {
             // 【报警终止 V0.0.97】断电前已人工终止计时——恢复成终止态（不放行绿灯、
             // 不续算），产品留在架上等取件，固化时长按断电前记录（不足计划时长）。
             rt.Phase = SlotPhase.Terminated;
             rt.StartedAt = rec.StartedAt;
-            rt.TotalMinutes = rec.Minutes;
+            rt.TotalMinutes = rec.TotalMinutes;
             rt.TerminatedAt = rec.TerminatedAt ?? rec.StartedAt;
             EnsureLamp(rack, level, IoPointRole.LampRed, false);
             EnsureLamp(rack, level, IoPointRole.LampYellow, false);
@@ -793,14 +836,14 @@ public sealed class SlotCuringMachine : IDisposable
         // Curing：按记录起点续算——断电期间流逝的时间自然计入固化时长
         rt.Phase = SlotPhase.Curing;
         rt.StartedAt = rec.StartedAt;
-        rt.TotalMinutes = rec.Minutes;
+        rt.TotalMinutes = rec.TotalMinutes;
         EnsureLamp(rack, level, IoPointRole.LampYellow, true);
         EnsureLamp(rack, level, IoPointRole.LampGreen, false);
         EnsureLamp(rack, level, IoPointRole.LampRed, false); // 防残留红灯（报警态不落盘，见下）
         if (!GrillClear(rack, level) && AlarmEnabled() && !LoadPending(rack, level))
             SetGrillAlarm(rt, rack, level, on: true); // 续算恢复即复核：人手仍在架内 → 重新进报警态（报警总开关关则静默，V0.0.90；上料中则静默，V0.0.97）
-        int remain = Math.Max(0, rec.Minutes - (int)Math.Ceiling((_clock() - rec.StartedAt).TotalMinutes));
-        _log($"架{rack}层{level} 重启恢复：续算断电前计时，剩 {MinutesText(remain)}（共 {MinutesText(rec.Minutes)}）");
+        int remain = Math.Max(0, rec.TotalMinutes - (int)Math.Ceiling((_clock() - (rec.StartedAt ?? _clock())).TotalMinutes));
+        _log($"架{rack}层{level} 重启恢复：续算断电前计时，剩 {MinutesText(remain)}（共 {MinutesText(rec.TotalMinutes)}）");
     }
 
     /// <summary>查仓位状态（UI 500ms 刷用）。空闲/没动过回 null（UI 走灯色反推口径）。
@@ -979,7 +1022,7 @@ public sealed class SlotCuringMachine : IDisposable
                 EnsureLamp(rack, level, IoPointRole.LampGreen, false);
                 _log($"架{rack}层{level} 人工终止计时（已固化 {MinutesText(curedSeconds / 60)}，" +
                      $"计划 {MinutesText(rt.TotalMinutes)}），产品不再等到点放行");
-                RequestPersist(); // 状态变化落盘（开关开时）：断电恢复仍是终止态
+                RequestPersist(rack, level); // 状态变化 → 宿主写库：断电恢复仍是终止态
                 RefreshMachineBeacon(); // 塔灯同步：不再算"固化中"，回待料黄灯
                 terminated = true;
             }
@@ -1142,7 +1185,7 @@ public sealed class SlotCuringMachine : IDisposable
         bool blockedAtStart = ObserveGrill(rt, rack, level, now);
         if (blockedAtStart && AlarmEnabled() && !LoadPending(rack, level) && GrillAlarmDue(rt, now))
             SetGrillAlarm(rt, rack, level, on: true); // 报警总开关关则静默（V0.0.90）
-        RequestPersist(); // 状态变化落盘（开关开时；锁内置标志，锁外 FlushPersist 写盘）
+        RequestPersist(rack, level); // 状态变化 → 宿主写库（锁内置标志，锁外 FlushPersist 抛边沿）
         RefreshMachineBeacon(); // 机台塔灯同步：新仓位开计时，全机聚合即时跟随（黄/红）
     }
 
@@ -1175,32 +1218,47 @@ public sealed class SlotCuringMachine : IDisposable
         EnsureLamp(rack, level, IoPointRole.LampGreen, false);
         _log($"架{rack}层{level} {note}，回空闲");
         RefreshMachineBeacon(); // 机台塔灯同步：取件/取走后全机聚合即时跟随（蜂鸣停，回绿或黄）
-        RequestPersist(); // 状态变化落盘（开关开时）：取件仓位从记录中移除
+        RequestPersist(rack, level); // 状态变化 → 宿主写库：取件仓位从库中移除
         // 过账出站挂点（唯一调用方 OnPointChanged 恒为真实边沿，无对齐路径）
         TrayLeft?.Invoke(rack, level, leavePhase, curedSeconds);
     }
 
-    // ---------- 计时状态持久化（PersistMinutes 开关，断电续算） ----------
+    // ---------- 计时状态持久化（V0.0.129：宿主驱动，本类不碰存储介质） ----------
 
     /// <summary>
-    /// 请求落盘（每个状态变化点调用，锁内）——V0.0.109 锁瘦身：只置标志
-    /// 不碰文件（File.WriteAllText 移到 FlushPersist 锁外执行）。开关关时
-    /// 连标志都不置（零文件 IO，行为与"不持久化"完全一致，缺省口径：宁可重计）。
-    /// WaitingGate 不落盘——没开计时，重启后对齐自然重走门控。
+    /// 仓位运行态变化边沿（参数=架、层）。宿主据此把该库位的计时态写入
+    /// SQLite（slot_live_state）——**本类不再自己落盘**。
+    ///
+    /// 为什么改成宿主驱动（V0.0.129）：恢复真源统一到数据库后，状态机自己
+    /// 写文件/写库都会变成"第二个真源"；改为事件后，状态的**写**与**读**
+    /// 走同一张表，天然不可能分叉。落库时机仍是状态变化的边沿（开计时/
+    /// 放行/终止/取件），频率低，宿主在后台线程写（铁律 2）。
+    ///
+    /// 【红线】事件在 _sync 锁内触发——宿主处理器**禁止**同步回调状态机
+    /// 公共方法（重入死锁），只做轻量投递（写库放后台任务）。
     /// </summary>
-    private void RequestPersist()
+    public event Action<int, int>? RuntimeChanged;
+
+    /// <summary>
+    /// 请求落盘（每个状态变化点调用，锁内）——置边沿标志，由方法尾
+    /// FlushDeferredIo 统一对外抛 RuntimeChanged（锁外，避免宿主在锁内
+    /// 回读状态机造成重入）。
+    ///
+    /// 只抛边沿不抛全量：宿主按"架+层"回读该库位当前状态合成一行写库，
+    /// 全量快照反而要宿主再实现一遍遍历（两套遍历逻辑=两套口径）。
+    /// </summary>
+    private void RequestPersist(int rack, int level)
     {
-        if (_policy.Current is not { PersistMinutes: true })
-            return;
-        Interlocked.Exchange(ref _persistPending, 1); // 置待办（锁内原子置位）
+        Interlocked.Exchange(ref _persistPending, 1);
+        _persistDirtyKey = new KeyValuePair<int, int>(rack, level);
     }
 
     /// <summary>
-    /// 落盘收口（锁外调，挂点在 FlushDeferredIo）：开关开且有待办时重建全量
-    /// 快照并写盘。latest-wins——flush 期间又有状态变化就下一轮再写（全量
-    /// 快照天然幂等，中间态少写一次无害，最终状态一致）；"下次状态变化自动
-    /// 重试"的排障口径保持（写失败不清标志？——写失败标志已被取走，但下次
-    /// 状态变化会重新置位，与原语义等价）。
+    /// 落盘收口（锁外调，挂点在 FlushDeferredIo）：把待落盘的库位抛成
+    /// RuntimeChanged 边沿，宿主回读该库位状态后写 SQLite。
+    ///
+    /// latest-wins：flush 期间又有状态变化就下一轮再抛（最终状态一致，
+    /// 中间态少抛一次无害）。写失败由宿主记日志（此处不刷屏）。
     /// </summary>
     private void FlushPersist()
     {
@@ -1212,15 +1270,8 @@ public sealed class SlotCuringMachine : IDisposable
         {
             while (Interlocked.Exchange(ref _persistPending, 0) == 1)
             {
-                var book = BuildPersistBook(); // 短锁内重建快照（纯内存，微秒级）
-                try
-                {
-                    CuringStateStore.Save(book); // 真文件 IO 在 _sync 锁外
-                }
-                catch (Exception ex)
-                {
-                    _log($"计时状态落盘失败（下次状态变化自动重试）：{ex.Message}");
-                }
+                var key = _persistDirtyKey;
+                RuntimeChanged?.Invoke(key.Key, key.Value);
             }
         }
         finally
@@ -1229,28 +1280,20 @@ public sealed class SlotCuringMachine : IDisposable
         }
     }
 
-    /// <summary>重建进行中仓位的全量快照（Curing/Done/Terminated 三相位入簿）。
-    /// 仅 FlushPersist 调用——短锁内纯内存遍历，绝不做文件 IO。</summary>
-    private CuringStateBook BuildPersistBook()
+    /// <summary>
+    /// 取某库位当前运行态（宿主回读用；锁内构造后传出）。
+    /// null=该库位从未动过/已回空闲（无需落库）。
+    /// </summary>
+    public SlotRuntimeState? GetRuntimeState(int rack, int level)
     {
         lock (_sync)
         {
-            var book = new CuringStateBook();
-            foreach (var (slot, rt) in _slots)
-            {
-                if (rt.Phase is not (SlotPhase.Curing or SlotPhase.Done or SlotPhase.Terminated))
-                    continue;
-                book.Slots.Add(new CuringSlotRecord
-                {
-                    Rack = slot.Rack,
-                    Level = slot.Level,
-                    Phase = rt.Phase.ToString(),
-                    StartedAt = rt.StartedAt ?? _clock(),
-                    Minutes = rt.TotalMinutes,
-                    TerminatedAt = rt.TerminatedAt,
-                });
-            }
-            return book;
+            if (!_slots.TryGetValue((rack, level), out var rt))
+                return null;
+            if (rt.Phase == SlotPhase.Idle)
+                return null;
+            return new SlotRuntimeState(
+                rack, level, rt.Phase, rt.StartedAt, rt.TotalMinutes, rt.TerminatedAt);
         }
     }
 

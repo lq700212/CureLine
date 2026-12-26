@@ -54,7 +54,7 @@
 //   一层）。状态机在后台线程读"上料是否做完"（报警抑制闸），故本类所有
 //   _map 访问都经 _gate 锁保护（锁很短，读多写少）。
 // 怎么改：新增扫码段（如"先扫工单码"）= 在 Handle 前加一段状态 + Phase 枚举
-//   加值 + Prompt 加文案；绑定落盘由 persist 委托统一出口（测试注入内存版）。
+//   绑定落库由 SlotChanged 边沿统一出口（宿主写 SQLite slot_live_state）。
 // =========================================================================
 
 using CureLine.Core.Data;
@@ -150,14 +150,12 @@ public sealed class SlotBindingSession
     /// <summary>状态锁：_map 被 UI 线程写、被状态机后台线程读（报警抑制闸）。</summary>
     private readonly object _gate = new();
 
-    /// <summary>内存绑定表（键=全局架号×层号；与落盘簿同源）。</summary>
+    /// <summary>内存绑定表（键=全局架号×层号；与数据库实时态同源）。</summary>
     private readonly Dictionary<(int Rack, int Level), SlotBindingRecord> _map = new();
 
     /// <summary>取当前时间（测试注入假时钟；缺省真实墙钟）。</summary>
     private readonly Func<DateTimeOffset> _clock;
 
-    /// <summary>持久化出口（测试注入内存版；缺省写 config/slotbindings.json）。</summary>
-    private readonly Action<SlotBindingBook>? _persist;
 
     /// <summary>会话日志出口（缺省静默——MainViewModel 注入 LocalLogService）。</summary>
     private readonly Action<string>? _log;
@@ -192,6 +190,19 @@ public sealed class SlotBindingSession
 
     /// <summary>本次会话变化通知（阶段切换/绑定增删后；UI 线程）。</summary>
     public event Action? Changed;
+
+    /// <summary>
+    /// 某库位绑定内容变化的边沿（参数=架、层）。宿主据此把该库位的绑定
+    /// 组与状态机计时组合成一行写 SQLite（slot_live_state）——V0.0.129 起
+    /// 绑定真源在数据库，本类不再自己写任何文件。
+    ///
+    /// 为什么抛边沿不抛全量：全量要宿主再实现一遍遍历与合成（两套口径），
+    /// 边沿 + 宿主回读 = 单一合成点。绑定组与计时组分列写，互不覆盖。
+    ///
+    /// 【红线】UI 线程触发（扫码事件经封送后进来）——宿主处理器**禁止**
+    /// 同步回调会话公共方法（重入死锁），只做轻量投递（写库放后台任务）。
+    /// </summary>
+    public event Action<int, int>? SlotChanged;
 
     /// <summary>
     /// 产品绑定边沿（新增一件产品；参数=架、层、SN、续接前段已固化分钟）。
@@ -232,11 +243,13 @@ public sealed class SlotBindingSession
     public int TotalProductCount { get { lock (_gate) return _map.Values.Sum(r => r.ProductCodes.Count); } }
 
     /// <summary>
-    /// 构造会话。
+    /// 构造会话（**空会话**）。
+    ///
+    /// 为什么构造不吃绑定簿：V0.0.129 起绑定真源在 SQLite，DB 读取必须后台
+    /// 线程（铁律 2），而本类的方法都在 UI 线程——启动时先建空会话，DB
+    /// 读完后调 <see cref="RestoreFrom"/> 灌入。
     /// </summary>
-    /// <param name="book">启动时读到的绑定簿（null=空簿，首次启动/文件损坏都走这里）。</param>
     /// <param name="clock">时间源（测试注入假时钟；缺省 DateTimeOffset.Now）。</param>
-    /// <param name="persist">落盘委托（缺省 SlotBindingStore.Save；测试注入内存版）。</param>
     /// <param name="log">日志委托（缺省静默）。</param>
     /// <param name="takeOutLookup">
     /// 查产品的中途取出履历（缺省 null=一律当全新件处理——Core 独立可用，
@@ -254,9 +267,7 @@ public sealed class SlotBindingSession
     /// IsSlotCuringRunActive，只在同一盘未结束时拦原库位）。
     /// </param>
     public SlotBindingSession(
-        SlotBindingBook? book = null,
         Func<DateTimeOffset>? clock = null,
-        Action<SlotBindingBook>? persist = null,
         Action<string>? log = null,
         Func<string, SlotTakeOutInfo?>? takeOutLookup = null,
         Func<SlotReloadPrompt, SlotReloadChoice>? resumeDecider = null,
@@ -264,17 +275,51 @@ public sealed class SlotBindingSession
         Func<int, int, bool>? originSlotBusyProvider = null)
     {
         _clock = clock ?? (() => DateTimeOffset.Now);
-        _persist = persist ?? SlotBindingStore.Save;
+
         _log = log;
         _takeOutLookup = takeOutLookup;
         _resumeDecider = resumeDecider;
         _slotOccupiedProvider = slotOccupiedProvider;
         _originSlotBusyProvider = originSlotBusyProvider;
+    }
 
-        foreach (var record in book?.Bindings ?? [])
+    /// <summary>
+    /// 恢复绑定（启动时从 SQLite 读回在架绑定用；V0.0.129）。
+    ///
+    /// 合并语义（不是覆盖）：**已在会话里的库位不覆盖**——恢复与操作员
+    /// 扫码可能撞车（恢复途中操作员已扫了同一库位），以会话里更新的为准，
+    /// 避免恢复把操作员刚扫的绑定覆盖掉。
+    ///
+    /// 只恢复有产品清单的记录（空绑定=没绑产品，恢复它没有意义）。
+    /// </summary>
+    public void RestoreFrom(SlotBindingBook book)
+    {
+        int restored = 0;
+        lock (_gate)
         {
-            // 同一库位重复记录以最后一条为准（手改文件/旧版本残留的容错）。
-            _map[(record.Rack, record.Level)] = record;
+            foreach (var record in book.Bindings)
+            {
+                if (record.Rack < 1 || record.Level < 1)
+                    continue;
+                if (record.ProductCodes == null || record.ProductCodes.Count == 0)
+                    continue;
+                if (_map.ContainsKey((record.Rack, record.Level)))
+                    continue;   // 已有更新的绑定 → 不覆盖
+                var copy = Clone(record);
+                copy.ProductCodes.RemoveAll(string.IsNullOrWhiteSpace);
+                copy.ResumePriorMinutes ??= new Dictionary<string, int>();
+                if (copy.ResumePriorMinutes.Count > 0)
+                    copy.CureBasis = SlotCureBasis.Resume;
+                else if (copy.CureBasis == SlotCureBasis.Resume)
+                    copy.CureBasis = SlotCureBasis.Fresh;
+                _map[(record.Rack, record.Level)] = copy;
+                restored++;
+            }
+        }
+        if (restored > 0)
+        {
+            _log?.Invoke($"库位绑定恢复：自数据库恢复 {restored} 个库位在架绑定");
+            Changed?.Invoke();
         }
     }
 
@@ -355,7 +400,7 @@ public sealed class SlotBindingSession
         }
     }
 
-    /// <summary>当前绑定簿快照（按架层升序，落盘/诊断用）。</summary>
+    /// <summary>当前绑定簿快照（按架层升序；落库/诊断用）。</summary>
     public SlotBindingBook Snapshot()
     {
         lock (_gate)
@@ -442,7 +487,7 @@ public sealed class SlotBindingSession
         {
             ResetPending();   // 正在等这个库位的产品码，托盘走了→不用再等了
         }
-        Persist();
+        SlotChanged?.Invoke(rack, level);   // 绑定组变化（宿主写库）
         Changed?.Invoke();
         return true;
     }
@@ -459,7 +504,7 @@ public sealed class SlotBindingSession
     /// 【人工解绑·产品级】从某库位绑定清单移除一件产品（管理员+ 绑定管理窗用；
     /// 误扫纠正/现场解绑）。
     ///
-    /// 干什么：只清运行期绑定（内存 + config/slotbindings.json），不动状态机
+    /// 干什么：只清运行期绑定（内存 + 数据库 slot_live_state 绑定组），不动状态机
     /// 相位/计时/计划，不删追溯库历史行；在制库位也允许逐件移除误扫件（工艺
     /// 红线针对"整盘清空"与"往在制库位加料"，逐件撤销误绑不改变计时）。
     /// 处理细节：
@@ -493,7 +538,7 @@ public sealed class SlotBindingSession
         if (removedAll && Phase == SlotBindingPhase.WaitingProduct &&
             PendingRack == rack && PendingLevel == level)
             ResetPending();
-        Persist();
+        SlotChanged?.Invoke(rack, level);   // 上料确认时刻变化（宿主写库）
         string location = SlotLocationCode.EncodeInRack(rack, level);
         _log?.Invoke($"解绑：库位 {location} 移除产品 {sn}（只解除扫码绑定，不改固化计时与计划）");
         Changed?.Invoke();
@@ -534,7 +579,7 @@ public sealed class SlotBindingSession
         }
         if (pendingSame)
             ResetPending();
-        Persist();
+        SlotChanged?.Invoke(rack, level);   // 托盘离开=该库位在架绑定清空（宿主写库）
         _log?.Invoke($"解绑：库位 {location} 整盘绑定已清空（只解除扫码绑定，不改固化计时与计划）");
         Changed?.Invoke();
         return SlotUnbindResult.Removed;
@@ -588,7 +633,8 @@ public sealed class SlotBindingSession
             _map[(rack, level)] = record;
         }
         if (hadOld)
-            Persist();   // 旧绑定已清——即使随后取消，库位也保持"未绑定"（安全侧）
+            SlotChanged?.Invoke(rack, level);   // 旧绑定已清——该库位绑定变了
+
 
         PendingRack = rack;
         PendingLevel = level;
@@ -752,7 +798,7 @@ public sealed class SlotBindingSession
             count = record.ProductCodes.Count;
         }
 
-        Persist();
+        SlotChanged?.Invoke(rack, level);   // 逐件解绑（宿主写库）
         _log?.Invoke($"扫码绑定：库位 {location} ← 产品 {productCode}" +
             (basis == SlotCureBasis.Resume ? $"（续接：之前已固化 {priorMinutes} 分钟）" : "") +
             $"（本库位 {count} 件）");
@@ -786,26 +832,13 @@ public sealed class SlotBindingSession
             record.UpdatedAt = _clock();
             count = record.ProductCodes.Count;
         }
-        Persist();
+        SlotChanged?.Invoke(rack, level);   // 整盘清空（宿主写库）
         ResetPending();
         _log?.Invoke($"扫码确认：库位 {location} 上料结束（{count} 件产品）");
         Changed?.Invoke();
         LoadConfirmed?.Invoke(rack, level);
         return new ScanOutcome(ScanOutcomeKind.LoadConfirmed,
             $"{location} 上料结束（{count} 件产品）", rack, level);
-    }
-
-    /// <summary>落盘（失败只记日志——内存绑定照常生效，重启重扫即可）。</summary>
-    private void Persist()
-    {
-        try
-        {
-            _persist?.Invoke(Snapshot());
-        }
-        catch (Exception ex)
-        {
-            _log?.Invoke($"库位绑定保存失败（{ex.Message}），内存绑定继续有效，重启后需重扫");
-        }
     }
 
     /// <summary>回到等库位码（清待绑目标）。</summary>
@@ -817,8 +850,8 @@ public sealed class SlotBindingSession
     }
 
     /// <summary>
-    /// 克隆记录——落盘时传副本（调用方/JSON 序列化与内存对象解耦，
-    /// 防外部改动内存记录绕过 Persist 造成盘上/内存不一致）。
+    /// 克隆记录——落库时传副本（调用方/序列化与内存对象解耦，
+    /// 防外部改动内存记录绕过落库边沿造成库上/内存不一致）。
     /// </summary>
     private static SlotBindingRecord Clone(SlotBindingRecord source) => new()
     {

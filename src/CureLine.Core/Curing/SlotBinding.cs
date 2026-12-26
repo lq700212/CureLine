@@ -1,5 +1,5 @@
 // =========================================================================
-// SlotBinding：库位 ↔ 产品条码绑定（扫码工序的落盘件）
+// SlotBinding：库位 ↔ 产品条码绑定（扫码工序的数据模型）
 //
 // 干什么：记录"哪个库位（架×层）当前放了哪些产品"——操作员先扫库位码
 //   （A01~J12），再逐个扫产品二维码（**一个库位可以放多个产品**），
@@ -13,23 +13,20 @@
 //   产品放回时选【接着之前固化继续】——它之前已固化 N 分钟，本盘只需再固化
 //   （计划 − N）即累计达标。这两个字段把"本库位本轮的口径"与"每件的前段
 //   累计时长"落到盘上，重启后不丢（追溯口径要连续）。
-// 为什么独立一个 Store：与计时状态（curingstate.json，运行时数据）不同，
-//   这是**生产追溯数据**——现场要能看到"这个库位放了哪几个产品、每件之前
-//   固化过多久"，程序重启后绑定不能丢（操作员接着扫码继续生产，不用重扫
-//   在架托盘）。但也不是配置：删掉文件只丢绑定记录，不影响程控流程（状态机
-//   零依赖）。历史流水（谁固化了多久）另有 SQLite 追溯库
-//   （SlotProductTraceStore），本文件只管"当前在架"这一层，两者互补不替代。
+// 与计时状态的关系（V0.0.129）：两者现在**同在 SQLite 的 slot_live_state
+//   表**（库位维度，一行一库位：绑定组 + 计时组）。绑定=扫码会话的内存态，
+//   计时=状态机的内存态，两者由宿主合成一行落库/读回（见 SlotLiveStateStore）。
+//   本文件只留数据模型（记录/信封），不再有 JSON 落盘件——避免"两个真源"。
 // 怎么改：新增绑定字段（如批次号/工单号）= 记录类加属性 + 会话绑定处赋值，
-//   两处一致；缺/坏文件回 null 带原因（调用方兜底空簿），与点表/策略/
-//   计时状态三件 Store 同款自愈语义。
+//   两处一致；旧 JSON 一次性迁移字段（LegacyProductCode）随 JSON 落盘件一并
+//   删除（V0.0.129 起无 JSON 绑定簿，无旧格式可迁）。
 //
 // 编码口径：库位显示一律走 SlotLocationCode.EncodeInRack（按架内站号换算，
-//   双架时每台架各自一套 A01~J12），与主窗卡片标题同源，禁止另拼字符串。
+//   双架时每台架各自一套 A01~J12），与主窗卡片标题、扫码绑定同源，禁止另拼字符串）。
 // =========================================================================
 
-using System.Text.Json;
 using System.Text.Json.Serialization;
-using CureLine.Core.Infrastructure;
+using CureLine.Core.Curing;
 
 namespace CureLine.Core.Curing;
 
@@ -96,17 +93,7 @@ public sealed class SlotBindingRecord
     /// <summary>上料确认时刻（null=未确认）。</summary>
     public DateTimeOffset? LoadConfirmedAt { get; set; }
 
-    /// <summary>
-    /// 旧版单值产品码（V0.0.97 之前的落盘字段：一条记录只存一个产品码）。
-    /// **只作一次性数据迁移用**：读取时若 ProductCodes 为空而本字段有值，
-    /// 迁进 ProductCodes 后清空本字段；新写入一律不填（落盘时不写 null 字段）。
-    /// 迁移完盘上即新格式，本字段此后恒为空——不是并存的第二套口径。
-    /// </summary>
-    [JsonPropertyName("productCode")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? LegacyProductCode { get; set; }
-
-    /// <summary>库位显示码（A01~J12）——计算属性不落盘（JsonIgnore）。</summary>
+    /// <summary>库位显示码（A01~J12）——计算属性（不落库）。</summary>
     [JsonIgnore]
     public string LocationCode => SlotLocationCode.EncodeInRack(Rack, Level);
 
@@ -129,102 +116,8 @@ public sealed class SlotBindingRecord
             : ResumePriorMinutes.Values.Min();
 }
 
-/// <summary>绑定簿信封：全部库位绑定的快照（JSON 根对象）。</summary>
+/// <summary>绑定簿信封：全部库位绑定的快照（内存载体 / 数据库读取结果）。</summary>
 public sealed class SlotBindingBook
 {
     public List<SlotBindingRecord> Bindings { get; set; } = new();
-}
-
-/// <summary>
-/// 绑定簿存取（config/slotbindings.json）。
-/// 为什么全量重写：绑定是低频边沿（每次扫码/取件一条），文件几十行，
-/// 全量写简单且不会出现"跟新一半断电"的半更新（与 CuringStateStore 同款口径）。
-/// </summary>
-public static class SlotBindingStore
-{
-    /// <summary>落盘路径（config/slotbindings.json；config 目录由启动时确保存在）。</summary>
-    public static string DefaultPath => Path.Combine(AppPaths.ConfigDir, "slotbindings.json");
-
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        WriteIndented = true,
-        // 中文不转义：现场可以直接用记事本打开核对绑定内容。
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
-    };
-
-    /// <summary>
-    /// 读绑定簿。缺文件/坏 JSON 回 null（reasons 带原因，调用方记日志后按空簿起）——
-    /// 绑定丢失只影响追溯显示，程控与过账零依赖，绝不因文件问题卡启动。
-    /// </summary>
-    public static SlotBindingBook? Load(List<string>? reasons = null)
-    {
-        try
-        {
-            if (!File.Exists(DefaultPath))
-            {
-                reasons?.Add("库位绑定文件不存在（首次启动或已清空），按空绑定簿启动。");
-                return null;
-            }
-            var json = File.ReadAllText(DefaultPath);
-            var book = JsonSerializer.Deserialize<SlotBindingBook>(json, Options);
-            if (book == null)
-            {
-                reasons?.Add("库位绑定文件内容为空，按空绑定簿启动。");
-                return null;
-            }
-            // 旧格式一次性迁移：老盘上一条记录只存一个 productCode，迁进
-            // ProductCodes 清单后清空旧字段——盘上即变新格式，此后不再读旧字段
-            // （不是两套并存口径，是一次性搬家）。
-            foreach (var b in book.Bindings)
-            {
-                if (b.ProductCodes == null)
-                    b.ProductCodes = new List<string>();
-                if (b.ProductCodes.Count == 0 && !string.IsNullOrWhiteSpace(b.LegacyProductCode))
-                    b.ProductCodes.Add(b.LegacyProductCode.Trim());
-                b.LegacyProductCode = null;
-                b.ProductCodes.RemoveAll(string.IsNullOrWhiteSpace);
-                // 续接字典同理兜底 null（手改坏的文件不崩）
-                if (b.ResumePriorMinutes == null)
-                    b.ResumePriorMinutes = new Dictionary<string, int>();
-                // 口径与字典必须自洽：字典有续接件却记着"未定口径"→ 以字典为准
-                if (b.ResumePriorMinutes.Count > 0)
-                    b.CureBasis = SlotCureBasis.Resume;
-                else if (b.CureBasis == SlotCureBasis.Resume)
-                    b.CureBasis = SlotCureBasis.Fresh;
-            }
-            // 脏数据防御：非法架层的记录直接剔除（手改坏了不至于显示幽灵绑定）。
-            book.Bindings.RemoveAll(b => b.Rack < 1 || b.Level < 1);
-            return book;
-        }
-        catch (Exception ex)
-        {
-            reasons?.Add($"库位绑定文件损坏（{ex.Message}），按空绑定簿启动。");
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// 全量落盘。失败向上抛给调用方记日志——调用方（会话）捕获后只记一行，
-    /// 内存绑定照常生效（落盘失败不影响本次生产，重启重扫即可）。
-    /// </summary>
-    public static void Save(SlotBindingBook book)
-    {
-        Directory.CreateDirectory(AppPaths.ConfigDir);
-        File.WriteAllText(DefaultPath, JsonSerializer.Serialize(book, Options));
-    }
-
-    /// <summary>清空绑定文件（会话测试/现场重置用；删文件即回到"全部未绑定"）。</summary>
-    public static void Reset()
-    {
-        try
-        {
-            if (File.Exists(DefaultPath))
-                File.Delete(DefaultPath);
-        }
-        catch
-        {
-            // 删不掉不阻塞（下次 Save 会整文件覆盖）。
-        }
-    }
 }
